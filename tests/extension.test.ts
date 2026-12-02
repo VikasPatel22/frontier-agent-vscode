@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { FrontierAgentEngine } from "../src/core/agentLoop.js";
+import { AgentCircuitBreaker } from "../src/core/circuit.js";
+import { GroundVerifier } from "../src/core/grounding.js";
+import { ChatMessage, ModelClient, ModelCompletion, ProviderConfig, ToolDefinition } from "../src/core/providers.js";
+import { htmlToMarkdown } from "../src/core/search.js";
+import { WorkspaceSandbox } from "../src/core/workspace.js";
+
+function withTempWorkspace(fn: (dir: string) => Promise<void> | void): Promise<void> | void {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "frontier-vscode-"));
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    const out = fn(dir);
+    if (out instanceof Promise) return out.finally(cleanup);
+    cleanup();
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+}
+
+test("AgentCircuitBreaker trips on 1-step thrash, 2-step ping-pong, and error vortex", () => {
+  const b1 = new AgentCircuitBreaker({ thrashThreshold: 3 });
+  assert.equal(b1.recordStep("read_file", { path: "a.ts" }).allowed, true);
+  assert.equal(b1.recordStep("read_file", { path: "a.ts" }).allowed, true);
+  const res1 = b1.recordStep("read_file", { path: "a.ts" });
+  assert.equal(res1.allowed, false);
+  assert.equal(res1.trippedReason, "thrash_1step");
+
+  const b2 = new AgentCircuitBreaker({ thrashThreshold: 5 });
+  b2.recordStep("read_file", { path: "a.ts" });
+  b2.recordStep("list_dir", { path: "." });
+  b2.recordStep("read_file", { path: "a.ts" });
+  const res2 = b2.recordStep("list_dir", { path: "." });
+  assert.equal(res2.allowed, false);
+  assert.equal(res2.trippedReason, "thrash_2step");
+
+  const b3 = new AgentCircuitBreaker({ thrashThreshold: 3 });
+  assert.equal(b3.recordStep("run_command", { command: "x" }, "Fail line 1").allowed, true);
+  assert.equal(b3.recordStep("run_command", { command: "y" }, "Fail line 2").allowed, true);
+  const res3 = b3.recordStep("run_command", { command: "z" }, "Fail line 3");
+  assert.equal(res3.allowed, false);
+  assert.equal(res3.trippedReason, "error_vortex");
+});
+
+test("GroundVerifier passes verified answers and flags numerical drift & polarity shifts", () => {
+  const verifier = new GroundVerifier(0.7);
+  const src = ["Service SLA is 99.95% uptime with 40ms p95 latency. Feature X is disabled."];
+
+  const pass = verifier.verify(src, "SLA guarantees 99.95% uptime at 40ms p95 latency. Feature X is disabled.");
+  assert.equal(pass.isGrounded, true);
+  assert.equal(pass.violations.length, 0);
+
+  const bad = verifier.verify(src, "SLA guarantees 99.99% uptime.");
+  assert.equal(bad.isGrounded, false);
+  assert.ok(bad.violations.some((v) => v.includes("99.99%")));
+  assert.ok(bad.sanitizedText.includes("[unverified numeric claim]"));
+
+  const flipped = verifier.verify(src, "Service Feature X is enabled across all regions.");
+  assert.equal(flipped.isGrounded, false);
+  assert.ok(flipped.violations.some((v) => v.includes("Polarity shift")));
+});
+
+test("WorkspaceSandbox blocks path escape and supports surgical diffs with checkpoint undo", () =>
+  withTempWorkspace((dir) => {
+    const sb = new WorkspaceSandbox(dir);
+    assert.throws(() => sb.resolveSafe("../outside.txt"), /Security violation/);
+
+    const file = path.join(dir, "config.ts");
+    sb.checkpoints.createCheckpoint("create_config");
+    sb.writeFile("config.ts", "export const PORT = 8080;\n");
+
+    sb.checkpoints.createCheckpoint("edit_port");
+    sb.editFile("config.ts", "PORT = 8080", "PORT = 9000");
+    assert.equal(fs.readFileSync(file, "utf8"), "export const PORT = 9000;\n");
+
+    const undoEdit = sb.checkpoints.undoLast();
+    assert.equal(undoEdit.success, true);
+    assert.equal(fs.readFileSync(file, "utf8"), "export const PORT = 8080;\n");
+
+    const undoCreate = sb.checkpoints.undoLast();
+    assert.equal(undoCreate.success, true);
+    assert.equal(fs.existsSync(file), false);
+  }),
+);
+
+test("htmlToMarkdown strips scripts/nav Noise and preserves headings & links", () => {
+  const md = htmlToMarkdown(
+    '<html><body><nav>Home</nav><script>alert(1)</script><h1>Docs</h1><p>Read <a href="https://example.com">here</a>.</p></body></html>',
+  );
+  assert.ok(md.includes("# Docs"));
+  assert.ok(md.includes("[here](https://example.com)"));
+  assert.ok(!md.includes("alert(1)"));
+  assert.ok(!md.includes("Home"));
+});
+
+test("FrontierAgentEngine runs end-to-end tool loop with SAFE approval, PLAN block, and GroundAnchor audit", async () => {
+  await withTempWorkspace(async (dir) => {
+    const targetFile = path.join(dir, "app.ts");
+    fs.writeFileSync(targetFile, "export const version = 100;\n", "utf8");
+
+    let callIdx = 0;
+    class MockClient extends ModelClient {
+      async chat(_cfg: ProviderConfig, _msgs: ChatMessage[], _tools: ToolDefinition[]): Promise<ModelCompletion> {
+        callIdx += 1;
+        if (callIdx === 1) {
+          return {
+            text: "",
+            toolCalls: [{ id: "t1", name: "read_file", args: { path: "app.ts" } }],
+          };
+        }
+        if (callIdx === 2) {
+          return {
+            text: "",
+            toolCalls: [
+              { id: "t2", name: "edit_file", args: { path: "app.ts", target: "version = 100", replacement: "version = 200" } },
+            ],
+          };
+        }
+        return {
+          text: "Read version 100 from app.ts and prepared update.",
+          toolCalls: [],
+        };
+      }
+    }
+
+    const sb = new WorkspaceSandbox(dir);
+    const engine = new FrontierAgentEngine({ workspace: sb, modelClient: new MockClient() });
+
+    const approvals: string[] = [];
+    const res = await engine.runTurn(
+      "Bump version",
+      { provider: "gemini", model: "gemini-2.5-flash" },
+      "safe",
+      {
+        requestApproval: async (toolName) => {
+          approvals.push(toolName);
+          return true;
+        },
+      },
+    );
+
+    assert.deepEqual(approvals, ["edit_file"]);
+    assert.equal(res.traces.length, 2);
+    assert.equal(res.grounding.isGrounded, true);
+    assert.equal(fs.readFileSync(targetFile, "utf8"), "export const version = 200;\n");
+
+    // Verify PLAN mode blocks writes
+    const planRes = await engine["executeToolCall"](
+      { id: "p1", name: "write_file", args: { path: "new.ts", content: "x" } },
+      "plan",
+    );
+    assert.equal(planRes.success, false);
+    assert.ok(planRes.output.includes("Blocked in PLAN mode"));
+  });
+});

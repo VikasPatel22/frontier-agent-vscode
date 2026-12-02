@@ -1,0 +1,168 @@
+{
+  "name": "frontier-agent-vscode",
+  "displayName": "FrontierAgent",
+  "description": "Sovereign, hallucination-verified, multi-model AI coding & web research agent for VS Code with anti-loop circuit breaker, surgical diffs, checkpoints & free web search.",
+  "version": "0.1.0",
+  "publisher": "VikasPatel22",
+  "author": {
+    "name": "Vikas Patel",
+    "email": "227143807+VikasPatel22@users.noreply.github.com"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/VikasPatel22/frontier-agent-vscode.git"
+  },
+  "homepage": "https://github.com/VikasPatel22/frontier-agent-vscode#readme",
+  "bugs": {
+    "url": "https://github.com/VikasPatel22/frontier-agent-vscode/issues"
+  },
+  "engines": {
+    "vscode": "^1.85.0",
+    "node": ">=18.0.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "ai-agent",
+    "coding-assistant",
+    "gemini",
+    "claude",
+    "openai",
+    "ollama",
+    "hallucination-detection",
+    "loop-breaker",
+    "web-search",
+    "frontieragent"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "frontierAgent",
+          "title": "FrontierAgent",
+          "icon": "media/frontier-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "frontierAgent": [
+        {
+          "type": "webview",
+          "id": "frontierAgent.chatView",
+          "name": "FrontierAgent Runtime"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "frontierAgent.openChat",
+        "title": "FrontierAgent: Open Agent Sidebar"
+      },
+      {
+        "command": "frontierAgent.configureProvider",
+        "title": "FrontierAgent: Configure Model Provider & API Key"
+      },
+      {
+        "command": "frontierAgent.cycleMode",
+        "title": "FrontierAgent: Cycle Autonomy Mode"
+      },
+      {
+        "command": "frontierAgent.undoCheckpoint",
+        "title": "FrontierAgent: Undo Last Checkpoint"
+      },
+      {
+        "command": "frontierAgent.webSearch",
+        "title": "FrontierAgent: Free Web Search"
+      },
+      {
+        "command": "frontierAgent.verifySelection",
+        "title": "FrontierAgent: GroundAnchor Verify Selection Against Workspace/Sources"
+      },
+      {
+        "command": "frontierAgent.newSession",
+        "title": "FrontierAgent: Start New Chat Session"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "frontierAgent.openChat",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a"
+      },
+      {
+        "command": "frontierAgent.cycleMode",
+        "key": "ctrl+alt+m",
+        "mac": "cmd+alt+m"
+      }
+    ],
+    "configuration": {
+      "title": "FrontierAgent",
+      "properties": {
+        "frontierAgent.provider": {
+          "type": "string",
+          "enum": ["gemini", "anthropic", "openai", "openrouter", "deepseek", "groq", "ollama", "custom"],
+          "default": "gemini",
+          "description": "Active LLM provider adapter."
+        },
+        "frontierAgent.model": {
+          "type": "string",
+          "default": "gemini-2.5-flash",
+          "description": "Model identifier for the active provider."
+        },
+        "frontierAgent.apiBase": {
+          "type": "string",
+          "default": "",
+          "description": "Optional custom API base URL (OpenAI-compatible, vLLM, LM Studio, or Ollama host)."
+        },
+        "frontierAgent.mode": {
+          "type": "string",
+          "enum": ["safe", "auto", "plan", "yolo"],
+          "default": "safe",
+          "description": "Autonomy mode: safe prompts before file writes/edits/commands, plan is read-only, auto/yolo run autonomously."
+        },
+        "frontierAgent.maxSteps": {
+          "type": "number",
+          "default": 25,
+          "description": "Maximum tool-calling steps per agent turn before circuit-breaker intervention."
+        },
+        "frontierAgent.groundingThreshold": {
+          "type": "number",
+          "default": 0.7,
+          "description": "Minimum deterministic GroundAnchor grounding score."
+        },
+        "frontierAgent.enableGrounding": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run deterministic hallucination & numerical drift checks on agent answers."
+        },
+        "frontierAgent.enableLoopGovernor": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable anti-thrashing circuit breaker to catch 1-step & 2-step tool loops."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap",
+    "typecheck": "tsc --noEmit",
+    "build-tests": "tsc -p tsconfig.test.json",
+    "test": "npm run typecheck && npm run compile && npm run build-tests && node --test dist-test/tests/*.test.js",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.0"
+  }
+}

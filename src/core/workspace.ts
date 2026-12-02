@@ -1,0 +1,189 @@
+/** FrontierHarness-compatible workspace sandbox, surgical file editor, command runner, and checkpoint store. */
+
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+const ANSI_RE = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g;
+
+export interface CheckpointEntry {
+  id: string;
+  label: string;
+  timestamp: number;
+  snapshots: Record<string, string>;
+  createdFiles: string[];
+}
+
+export interface CommandOutput {
+  success: boolean;
+  exitCode: number;
+  output: string;
+}
+
+function isWithinRoot(candidate: string, root: string): boolean {
+  const r = process.platform === "win32" ? root.toLowerCase() : root;
+  const c = process.platform === "win32" ? candidate.toLowerCase() : candidate;
+  const rel = path.relative(r, c);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+export class CheckpointStore {
+  private readonly stack: CheckpointEntry[] = [];
+
+  createCheckpoint(label: string): CheckpointEntry {
+    const entry: CheckpointEntry = {
+      id: `cp_${String(this.stack.length + 1).padStart(3, "0")}_${crypto.randomUUID().slice(0, 6)}`,
+      label,
+      timestamp: Date.now(),
+      snapshots: {},
+      createdFiles: [],
+    };
+    this.stack.push(entry);
+    return entry;
+  }
+
+  recordPreMutation(resolvedPath: string): void {
+    const active = this.stack[this.stack.length - 1] ?? this.createCheckpoint("auto_edit");
+    if (resolvedPath in active.snapshots || active.createdFiles.includes(resolvedPath)) return;
+
+    if (fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isFile()) {
+      active.snapshots[resolvedPath] = fs.readFileSync(resolvedPath, "utf8");
+    } else {
+      active.createdFiles.push(resolvedPath);
+    }
+  }
+
+  undoLast(): { success: boolean; checkpointId?: string; restored: string[]; deleted: string[]; error?: string } {
+    const cp = this.stack.pop();
+    if (!cp) {
+      return { success: false, restored: [], deleted: [], error: "No checkpoints available to undo." };
+    }
+    const restored: string[] = [];
+    const deleted: string[] = [];
+
+    for (const [filePath, content] of Object.entries(cp.snapshots)) {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, content, "utf8");
+      restored.push(filePath);
+    }
+    for (const created of cp.createdFiles) {
+      if (fs.existsSync(created) && fs.statSync(created).isFile()) {
+        fs.unlinkSync(created);
+        deleted.push(created);
+      }
+    }
+    return { success: true, checkpointId: cp.id, restored, deleted };
+  }
+
+  list(): Array<{ id: string; label: string; files: number; timestamp: number }> {
+    return this.stack.map((c) => ({
+      id: c.id,
+      label: c.label,
+      files: Object.keys(c.snapshots).length + c.createdFiles.length,
+      timestamp: c.timestamp,
+    }));
+  }
+}
+
+export class WorkspaceSandbox {
+  readonly rootDir: string;
+  readonly checkpoints: CheckpointStore;
+
+  constructor(rootDir: string, checkpoints = new CheckpointStore()) {
+    this.rootDir = path.resolve(rootDir);
+    this.checkpoints = checkpoints;
+  }
+
+  resolveSafe(targetPath: string): string {
+    const resolved = path.isAbsolute(targetPath)
+      ? path.resolve(targetPath)
+      : path.resolve(this.rootDir, targetPath);
+    if (!isWithinRoot(resolved, this.rootDir)) {
+      throw new Error(`Security violation: path '${targetPath}' escapes workspace '${this.rootDir}'.`);
+    }
+    return resolved;
+  }
+
+  readFile(targetPath: string, startLine?: number, endLine?: number): { content: string; totalLines: number } {
+    const resolved = this.resolveSafe(targetPath);
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+      throw new Error(`File not found: ${targetPath}`);
+    }
+    const raw = fs.readFileSync(resolved, "utf8");
+    const lines = raw.split(/\r?\n/);
+    const s = startLine ? Math.max(1, startLine) : 1;
+    const e = endLine ? Math.min(lines.length, endLine) : lines.length;
+    const content = lines.slice(s - 1, e).join("\n");
+    return { content: content.slice(0, 32000), totalLines: lines.length };
+  }
+
+  writeFile(targetPath: string, content: string, overwrite = false): string {
+    const resolved = this.resolveSafe(targetPath);
+    if (fs.existsSync(resolved) && !overwrite) {
+      throw new Error(`File already exists and overwrite is false: ${targetPath}`);
+    }
+    this.checkpoints.recordPreMutation(resolved);
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    const tmp = path.join(path.dirname(resolved), `.tmp_frontier_${crypto.randomUUID().slice(0, 8)}`);
+    fs.writeFileSync(tmp, content, "utf8");
+    fs.renameSync(tmp, resolved);
+    return `Wrote ${Buffer.byteLength(content, "utf8")} bytes to ${path.relative(this.rootDir, resolved) || resolved}`;
+  }
+
+  editFile(targetPath: string, target: string, replacement: string): string {
+    const resolved = this.resolveSafe(targetPath);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`File not found: ${targetPath}`);
+    }
+    const existing = fs.readFileSync(resolved, "utf8");
+    const count = target ? existing.split(target).length - 1 : 0;
+    if (count === 0) throw new Error(`Target snippet not found in '${targetPath}'.`);
+    if (count > 1) throw new Error(`Target snippet matched ${count} times in '${targetPath}'; must be unique.`);
+
+    this.checkpoints.recordPreMutation(resolved);
+    const updated = existing.split(target).join(replacement);
+    fs.writeFileSync(resolved, updated, "utf8");
+    return `Applied surgical edit to ${path.relative(this.rootDir, resolved) || resolved}`;
+  }
+
+  listDir(targetPath = ".", recursive = false, maxEntries = 200): string[] {
+    const resolved = this.resolveSafe(targetPath);
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+      throw new Error(`Directory not found: ${targetPath}`);
+    }
+    const entries: string[] = [];
+    const walk = (dir: string) => {
+      for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entries.length >= maxEntries) return;
+        if (item.name === "node_modules" || item.name === ".git") continue;
+        const full = path.join(dir, item.name);
+        const rel = path.relative(this.rootDir, full);
+        entries.push(item.isDirectory() ? `${rel}/` : rel);
+        if (recursive && item.isDirectory() && entries.length < maxEntries) walk(full);
+      }
+    };
+    walk(resolved);
+    return entries;
+  }
+
+  runCommand(command: string, timeoutMs = 20000): CommandOutput {
+    const res = spawnSync(command, {
+      cwd: this.rootDir,
+      shell: true,
+      encoding: "utf8",
+      timeout: timeoutMs,
+    });
+    const combined = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n").replace(ANSI_RE, "").trim();
+    const lines = combined.split(/\r?\n/);
+    const bounded =
+      lines.length > 200
+        ? [...lines.slice(0, 80), `[... truncated ${lines.length - 160} lines ...]`, ...lines.slice(-80)].join("\n")
+        : combined;
+    return {
+      success: res.status === 0 && !res.error,
+      exitCode: res.status ?? 1,
+      output: bounded.slice(0, 24000) || (res.error?.message ?? ""),
+    };
+  }
+}

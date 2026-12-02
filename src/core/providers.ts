@@ -1,0 +1,328 @@
+/** Multi-provider native HTTP adapter (Gemini, Anthropic Claude, OpenAI-compat, Local Ollama). */
+
+export type ProviderName =
+  | "gemini"
+  | "anthropic"
+  | "openai"
+  | "openrouter"
+  | "deepseek"
+  | "groq"
+  | "ollama"
+  | "custom";
+
+export const DEFAULT_MODELS: Record<ProviderName, string> = {
+  gemini: "gemini-2.5-flash",
+  anthropic: "claude-3-7-sonnet-latest",
+  openai: "gpt-4o",
+  openrouter: "anthropic/claude-3.5-sonnet",
+  deepseek: "deepseek-chat",
+  groq: "llama-3.3-70b-versatile",
+  ollama: "qwen2.5-coder:latest",
+  custom: "default",
+};
+
+export const DEFAULT_BASES: Record<Exclude<ProviderName, "custom">, string> = {
+  gemini: "https://generativelanguage.googleapis.com/v1beta",
+  anthropic: "https://api.anthropic.com/v1",
+  openai: "https://api.openai.com/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+  deepseek: "https://api.deepseek.com/v1",
+  groq: "https://api.groq.com/openai/v1",
+  ollama: "http://localhost:11434",
+};
+
+export interface ToolCallRequest {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  toolCalls?: ToolCallRequest[];
+  toolCallId?: string;
+  toolName?: string;
+}
+
+export interface ModelCompletion {
+  text: string;
+  toolCalls: ToolCallRequest[];
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface ProviderConfig {
+  provider: ProviderName;
+  model: string;
+  apiKey?: string;
+  apiBase?: string;
+}
+
+export class ModelClient {
+  async chat(
+    cfg: ProviderConfig,
+    messages: ChatMessage[],
+    tools: ToolDefinition[],
+    signal?: AbortSignal,
+  ): Promise<ModelCompletion> {
+    const provider = cfg.provider;
+    const model = cfg.model || DEFAULT_MODELS[provider];
+
+    if (provider === "gemini") {
+      return this.callGemini(model, cfg.apiKey ?? "", cfg.apiBase || DEFAULT_BASES.gemini, messages, tools, signal);
+    }
+    if (provider === "anthropic") {
+      return this.callAnthropic(model, cfg.apiKey ?? "", cfg.apiBase || DEFAULT_BASES.anthropic, messages, tools, signal);
+    }
+    if (provider === "ollama") {
+      return this.callOllama(model, cfg.apiBase || DEFAULT_BASES.ollama, messages, tools, signal);
+    }
+    const base = cfg.apiBase || (provider !== "custom" ? DEFAULT_BASES[provider] : "");
+    if (!base) {
+      throw new Error("Custom provider requires frontierAgent.apiBase URL.");
+    }
+    return this.callOpenAICompat(model, cfg.apiKey ?? "", base, messages, tools, signal);
+  }
+
+  private async callOpenAICompat(
+    model: string,
+    apiKey: string,
+    baseUrl: string,
+    messages: ChatMessage[],
+    tools: ToolDefinition[],
+    signal?: AbortSignal,
+  ): Promise<ModelCompletion> {
+    if (!apiKey && baseUrl.includes("api.openai.com")) {
+      throw new Error("Missing API key. Run 'FrontierAgent: Configure Model Provider & API Key'.");
+    }
+
+    const mappedMessages = messages.map((m) => {
+      if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+        return {
+          role: "assistant",
+          content: m.content || null,
+          tool_calls: m.toolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function",
+            function: { name: tc.name, arguments: JSON.stringify(tc.args) },
+          })),
+        };
+      }
+      if (m.role === "tool") {
+        return { role: "tool", tool_call_id: m.toolCallId ?? "tool_0", content: m.content };
+      }
+      return { role: m.role, content: m.content };
+    });
+
+    const endpoint = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model,
+        messages: mappedMessages,
+        tools: tools.map((t) => ({ type: "function", function: t })),
+      }),
+      signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`Provider HTTP ${resp.status}: ${await resp.text()}`);
+    }
+    const data = (await resp.json()) as {
+      choices?: Array<{
+        message?: {
+          content?: string;
+          tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
+        };
+      }>;
+    };
+    const msg = data.choices?.[0]?.message;
+    const calls: ToolCallRequest[] = (msg?.tool_calls ?? []).map((tc, i) => {
+      let args: Record<string, unknown> = {};
+      try {
+        args = JSON.parse(tc.function?.arguments ?? "{}") as Record<string, unknown>;
+      } catch {
+        args = {};
+      }
+      return { id: tc.id ?? `call_${i}`, name: tc.function?.name ?? "", args };
+    });
+    return { text: msg?.content ?? "", toolCalls: calls };
+  }
+
+  private async callGemini(
+    model: string,
+    apiKey: string,
+    baseUrl: string,
+    messages: ChatMessage[],
+    tools: ToolDefinition[],
+    signal?: AbortSignal,
+  ): Promise<ModelCompletion> {
+    if (!apiKey) {
+      throw new Error("Missing Gemini API key. Run 'FrontierAgent: Configure Model Provider & API Key'.");
+    }
+    const systemMsg = messages.find((m) => m.role === "system")?.content;
+    const contents = messages
+      .filter((m) => m.role !== "system")
+      .map((m) => {
+        if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+          const parts: unknown[] = [];
+          if (m.content) parts.push({ text: m.content });
+          for (const tc of m.toolCalls) {
+            parts.push({ functionCall: { name: tc.name, args: tc.args } });
+          }
+          return { role: "model", parts };
+        }
+        if (m.role === "tool") {
+          return {
+            role: "user",
+            parts: [{ functionResponse: { name: m.toolName ?? "tool", response: { result: m.content } } }],
+          };
+        }
+        return { role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] };
+      });
+
+    const endpoint = `${baseUrl.replace(/\/+$/, "")}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const body: Record<string, unknown> = {
+      contents,
+      tools: tools.length > 0 ? [{ functionDeclarations: tools }] : undefined,
+    };
+    if (systemMsg) body.systemInstruction = { parts: [{ text: systemMsg }] };
+
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`Gemini HTTP ${resp.status}: ${await resp.text()}`);
+    }
+    const data = (await resp.json()) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{ text?: string; functionCall?: { name?: string; args?: Record<string, unknown> } }>;
+        };
+      }>;
+    };
+    const parts = data.candidates?.[0]?.content?.parts ?? [];
+    const textParts: string[] = [];
+    const calls: ToolCallRequest[] = [];
+    parts.forEach((p, idx) => {
+      if (p.text) textParts.push(p.text);
+      if (p.functionCall?.name) {
+        calls.push({ id: `gem_${idx}`, name: p.functionCall.name, args: p.functionCall.args ?? {} });
+      }
+    });
+    return { text: textParts.join("\n"), toolCalls: calls };
+  }
+
+  private async callAnthropic(
+    model: string,
+    apiKey: string,
+    baseUrl: string,
+    messages: ChatMessage[],
+    tools: ToolDefinition[],
+    signal?: AbortSignal,
+  ): Promise<ModelCompletion> {
+    if (!apiKey) {
+      throw new Error("Missing Anthropic API key. Run 'FrontierAgent: Configure Model Provider & API Key'.");
+    }
+    const system = messages.find((m) => m.role === "system")?.content;
+    const mapped = messages
+      .filter((m) => m.role !== "system")
+      .map((m) => {
+        if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+          const blocks: unknown[] = [];
+          if (m.content) blocks.push({ type: "text", text: m.content });
+          for (const tc of m.toolCalls) {
+            blocks.push({ type: "tool_use", id: tc.id, name: tc.name, input: tc.args });
+          }
+          return { role: "assistant", content: blocks };
+        }
+        if (m.role === "tool") {
+          return {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: m.toolCallId ?? "tool_0", content: m.content }],
+          };
+        }
+        return { role: m.role, content: m.content };
+      });
+
+    const endpoint = `${baseUrl.replace(/\/+$/, "")}/messages`;
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 4096,
+        system,
+        messages: mapped,
+        tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })),
+      }),
+      signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`Anthropic HTTP ${resp.status}: ${await resp.text()}`);
+    }
+    const data = (await resp.json()) as {
+      content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }>;
+    };
+    const texts: string[] = [];
+    const calls: ToolCallRequest[] = [];
+    for (const block of data.content ?? []) {
+      if (block.type === "text" && block.text) texts.push(block.text);
+      if (block.type === "tool_use" && block.name) {
+        calls.push({ id: block.id ?? "ant_0", name: block.name, args: block.input ?? {} });
+      }
+    }
+    return { text: texts.join("\n"), toolCalls: calls };
+  }
+
+  private async callOllama(
+    model: string,
+    host: string,
+    messages: ChatMessage[],
+    tools: ToolDefinition[],
+    signal?: AbortSignal,
+  ): Promise<ModelCompletion> {
+    const endpoint = `${host.replace(/\/+$/, "")}/api/chat`;
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        messages: messages.map((m) => ({ role: m.role === "tool" ? "tool" : m.role, content: m.content })),
+        tools: tools.map((t) => ({ type: "function", function: t })),
+      }),
+      signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`Ollama HTTP ${resp.status}: ${await resp.text()}`);
+    }
+    const data = (await resp.json()) as {
+      message?: {
+        content?: string;
+        tool_calls?: Array<{ function?: { name?: string; arguments?: Record<string, unknown> } }>;
+      };
+    };
+    const calls: ToolCallRequest[] = (data.message?.tool_calls ?? []).map((tc, i) => ({
+      id: `oll_${i}`,
+      name: tc.function?.name ?? "",
+      args: tc.function?.arguments ?? {},
+    }));
+    return { text: data.message?.content ?? "", toolCalls: calls };
+  }
+}

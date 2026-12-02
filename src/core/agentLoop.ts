@@ -1,0 +1,324 @@
+/** Core ReAct Agent Execution Loop uniting LoopCircuit, GroundAnchor, SearchHarnes, and FrontierHarness. */
+
+import { AgentCircuitBreaker } from "./circuit.js";
+import { GroundAuditResult, GroundVerifier } from "./grounding.js";
+import { ChatMessage, ModelClient, ProviderConfig, ToolCallRequest, ToolDefinition } from "./providers.js";
+import { FreeWebSearch } from "./search.js";
+import { WorkspaceSandbox } from "./workspace.js";
+
+export type AutonomyMode = "safe" | "auto" | "plan" | "yolo";
+
+export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "web_search", "web_scrape"]);
+export const MUTATING_TOOLS = new Set(["write_file", "edit_file", "run_command"]);
+
+export const AGENT_TOOLS: ToolDefinition[] = [
+  {
+    name: "read_file",
+    description: "Read lines of a workspace file safely.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Relative or workspace-bounded file path" },
+        start_line: { type: "integer", description: "Optional 1-indexed start line" },
+        end_line: { type: "integer", description: "Optional 1-indexed end line" },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "edit_file",
+    description: "Perform exact unique surgical text replacement in an existing workspace file.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        target: { type: "string", description: "Exact unique snippet to replace" },
+        replacement: { type: "string" },
+      },
+      required: ["path", "target", "replacement"],
+    },
+  },
+  {
+    name: "write_file",
+    description: "Atomically create or overwrite a file in the workspace.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        content: { type: "string" },
+        overwrite: { type: "boolean", default: false },
+      },
+      required: ["path", "content"],
+    },
+  },
+  {
+    name: "list_dir",
+    description: "List workspace files and subdirectories.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", default: "." },
+        recursive: { type: "boolean", default: false },
+      },
+    },
+  },
+  {
+    name: "run_command",
+    description: "Execute a shell command in the workspace root.",
+    parameters: {
+      type: "object",
+      properties: { command: { type: "string" } },
+      required: ["command"],
+    },
+  },
+  {
+    name: "web_search",
+    description: "Search the live web with zero API keys via DuckDuckGo/Wikipedia cascade.",
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string" }, max_results: { type: "integer", default: 5 } },
+      required: ["query"],
+    },
+  },
+  {
+    name: "web_scrape",
+    description: "Fetch a URL and extract clean Markdown.",
+    parameters: {
+      type: "object",
+      properties: { url: { type: "string" } },
+      required: ["url"],
+    },
+  },
+];
+
+export interface ToolTraceItem {
+  toolName: string;
+  args: Record<string, unknown>;
+  success: boolean;
+  outputPreview: string;
+}
+
+export interface AgentTurnResult {
+  answer: string;
+  traces: ToolTraceItem[];
+  grounding: GroundAuditResult;
+  stepsUsed: number;
+  trippedReason: string | null;
+}
+
+export interface TurnCallbacks {
+  onStatus?: (status: string) => void;
+  onToolTrace?: (trace: ToolTraceItem) => void;
+  requestApproval?: (toolName: string, args: Record<string, unknown>) => Promise<boolean>;
+}
+
+export interface FrontierEngineOptions {
+  workspace: WorkspaceSandbox;
+  modelClient?: ModelClient;
+  maxSteps?: number;
+  groundingThreshold?: number;
+  enableGrounding?: boolean;
+  enableLoopGovernor?: boolean;
+}
+
+export class FrontierAgentEngine {
+  readonly workspace: WorkspaceSandbox;
+  readonly client: ModelClient;
+  readonly verifier: GroundVerifier;
+  maxSteps: number;
+  enableGrounding: boolean;
+  enableLoopGovernor: boolean;
+  readonly messages: ChatMessage[] = [];
+  private readonly evidenceChunks: string[] = [];
+
+  constructor(opts: FrontierEngineOptions) {
+    this.workspace = opts.workspace;
+    this.client = opts.modelClient ?? new ModelClient();
+    this.maxSteps = opts.maxSteps ?? 25;
+    this.enableGrounding = opts.enableGrounding ?? true;
+    this.enableLoopGovernor = opts.enableLoopGovernor ?? true;
+    this.verifier = new GroundVerifier(opts.groundingThreshold ?? 0.7);
+  }
+
+  resetSession(): void {
+    this.messages.length = 0;
+    this.evidenceChunks.length = 0;
+  }
+
+  async runTurn(
+    userPrompt: string,
+    providerCfg: ProviderConfig,
+    mode: AutonomyMode,
+    callbacks: TurnCallbacks = {},
+    signal?: AbortSignal,
+  ): Promise<AgentTurnResult> {
+    if (this.messages.length === 0) {
+      this.messages.push({
+        role: "system",
+        content:
+          "You are FrontierAgent inside VS Code. Always read files before editing, apply minimal surgical diffs with `edit_file`, verify edits with `run_command`, and never invent file contents or numbers not observed in tools.",
+      });
+    }
+
+    this.messages.push({ role: "user", content: userPrompt });
+    const turnEvidence: string[] = [...this.evidenceChunks];
+    const traces: ToolTraceItem[] = [];
+    const breaker = new AgentCircuitBreaker({ maxSteps: this.maxSteps });
+
+    const activeTools =
+      mode === "plan" ? AGENT_TOOLS.filter((t) => READ_ONLY_TOOLS.has(t.name)) : AGENT_TOOLS;
+
+    let finalAnswer = "";
+    let trippedReason: string | null = null;
+
+    for (let step = 0; step < this.maxSteps; step++) {
+      if (signal?.aborted) {
+        finalAnswer = "Turn cancelled.";
+        break;
+      }
+
+      callbacks.onStatus?.(`Reasoning (${providerCfg.model || providerCfg.provider}, step ${step + 1})...`);
+      const completion = await this.client.chat(providerCfg, this.messages, activeTools, signal);
+
+      if (completion.toolCalls.length === 0) {
+        finalAnswer = completion.text;
+        this.messages.push({ role: "assistant", content: completion.text });
+        break;
+      }
+
+      this.messages.push({
+        role: "assistant",
+        content: completion.text,
+        toolCalls: completion.toolCalls,
+      });
+
+      let interruptedByGovernor = false;
+      for (const tc of completion.toolCalls) {
+        const execOut = await this.executeToolCall(tc, mode, callbacks.requestApproval);
+        const trace: ToolTraceItem = {
+          toolName: tc.name,
+          args: tc.args,
+          success: execOut.success,
+          outputPreview: execOut.output.slice(0, 600),
+        };
+        traces.push(trace);
+        callbacks.onToolTrace?.(trace);
+
+        if (execOut.success && execOut.output) {
+          turnEvidence.push(execOut.output);
+          if (this.evidenceChunks.length < 30) this.evidenceChunks.push(execOut.output);
+        }
+
+        if (this.enableLoopGovernor) {
+          const check = breaker.recordStep(tc.name, tc.args, execOut.success ? null : execOut.output);
+          if (!check.allowed) {
+            trippedReason = check.trippedReason;
+            this.messages.push({ role: "tool", toolCallId: tc.id, toolName: tc.name, content: execOut.output });
+            if (check.interventionPrompt) {
+              this.messages.push({ role: "user", content: check.interventionPrompt });
+            }
+            interruptedByGovernor = true;
+            break;
+          }
+        }
+
+        this.messages.push({ role: "tool", toolCallId: tc.id, toolName: tc.name, content: execOut.output });
+      }
+
+      if (interruptedByGovernor && step === this.maxSteps - 1) {
+        finalAnswer = "Stopped by LoopGovernor circuit breaker to prevent infinite tool repetition.";
+        break;
+      }
+    }
+
+    if (!finalAnswer) {
+      finalAnswer = "Reached step limit before final text response.";
+    }
+
+    const grounding = this.enableGrounding
+      ? this.verifier.verify(turnEvidence, finalAnswer)
+      : { isGrounded: true, score: 1, violations: [], sanitizedText: finalAnswer, latencyMs: 0 };
+
+    return {
+      answer: grounding.isGrounded ? finalAnswer : grounding.sanitizedText,
+      traces,
+      grounding,
+      stepsUsed: traces.length,
+      trippedReason,
+    };
+  }
+
+  private async executeToolCall(
+    tc: ToolCallRequest,
+    mode: AutonomyMode,
+    requestApproval?: (toolName: string, args: Record<string, unknown>) => Promise<boolean>,
+  ): Promise<{ success: boolean; output: string }> {
+    if (mode === "plan" && MUTATING_TOOLS.has(tc.name)) {
+      return { success: false, output: `Blocked in PLAN mode: '${tc.name}' is mutating.` };
+    }
+
+    if (mode === "safe" && MUTATING_TOOLS.has(tc.name) && requestApproval) {
+      const approved = await requestApproval(tc.name, tc.args);
+      if (!approved) {
+        return { success: false, output: `Action '${tc.name}' rejected by user in SAFE mode.` };
+      }
+    }
+
+    try {
+      switch (tc.name) {
+        case "read_file": {
+          const res = this.workspace.readFile(
+            String(tc.args.path ?? ""),
+            tc.args.start_line as number | undefined,
+            tc.args.end_line as number | undefined,
+          );
+          return { success: true, output: res.content };
+        }
+        case "edit_file":
+          this.workspace.checkpoints.createCheckpoint(`edit:${String(tc.args.path ?? "")}`);
+          return {
+            success: true,
+            output: this.workspace.editFile(
+              String(tc.args.path ?? ""),
+              String(tc.args.target ?? ""),
+              String(tc.args.replacement ?? ""),
+            ),
+          };
+        case "write_file":
+          this.workspace.checkpoints.createCheckpoint(`write:${String(tc.args.path ?? "")}`);
+          return {
+            success: true,
+            output: this.workspace.writeFile(
+              String(tc.args.path ?? ""),
+              String(tc.args.content ?? ""),
+              Boolean(tc.args.overwrite ?? false),
+            ),
+          };
+        case "list_dir":
+          return {
+            success: true,
+            output: JSON.stringify(
+              this.workspace.listDir(String(tc.args.path ?? "."), Boolean(tc.args.recursive ?? false)),
+            ),
+          };
+        case "run_command": {
+          const res = this.workspace.runCommand(String(tc.args.command ?? ""));
+          return { success: res.success, output: res.output };
+        }
+        case "web_search": {
+          const hits = await FreeWebSearch.search(
+            String(tc.args.query ?? ""),
+            Number(tc.args.max_results ?? 5),
+          );
+          return { success: true, output: JSON.stringify(hits, null, 2) };
+        }
+        case "web_scrape":
+          return { success: true, output: await FreeWebSearch.scrape(String(tc.args.url ?? "")) };
+        default:
+          return { success: false, output: `Unknown tool: ${tc.name}` };
+      }
+    } catch (err) {
+      return { success: false, output: err instanceof Error ? err.message : String(err) };
+    }
+  }
+}
