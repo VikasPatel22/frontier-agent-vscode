@@ -2,7 +2,15 @@
 
 **Sovereign, hallucination-verified, multi-model autonomous coding & web research agent inside Visual Studio Code.**
 
-Built on the complete Frontier Agent architecture (`frontierharness`, `loopcircuit`, `groundanchor`, `searchharnes`):
+Built on the complete Frontier Agent architecture — **all core engines are bundled directly inside this zero-dependency `.vsix`**, and each engine is also available standalone on GitHub for developers who want to pull, customize, or embed them independently:
+
+| Bundled Module | Standalone GitHub Repo | Role Inside VS Code |
+| :--- | :--- | :--- |
+| `src/core/workspace.ts` | [`frontierharness-js`](https://github.com/VikasPatel22/frontierharness-js) | Workspace boundary sandbox, surgical diffs & pre-mutation undo checkpoints |
+| `src/core/circuit.ts` | [`loopcircuit-js`](https://github.com/VikasPatel22/loopcircuit-js) | 1-step & 2-step anti-thrashing circuit breaker + error vortex trap |
+| `src/core/grounding.ts` | [`groundanchor-js`](https://github.com/VikasPatel22/groundanchor-js) | Sub-millisecond numerical drift & polarity inversion verification |
+| `src/core/search.ts` | [`searchharnes-js`](https://github.com/VikasPatel22/searchharnes-js) | Subscription-free DuckDuckGo/Wikipedia search cascade & Markdown scraper |
+
 - **Multi-Provider Native Adapter**: Connect **Google Gemini**, **Anthropic Claude**, **OpenAI**, **OpenRouter**, **DeepSeek**, **Groq**, **Local Ollama**, or any custom OpenAI-compatible URL (`vLLM`, `LM Studio`, `Together`). API keys are stored encrypted via VS Code `SecretStorage`.
 - **Autonomy Modes (`SAFE` · `AUTO` · `PLAN` · `YOLO`)**:
   - `SAFE`: Prompts for inline confirmation inside the sidebar before every file write, surgical edit, or shell command.
