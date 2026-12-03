@@ -38,6 +38,11 @@ export function activate(context: vscode.ExtensionContext): void {
       await vscode.commands.executeCommand("workbench.view.extension.frontierAgent");
     }),
 
+    vscode.commands.registerCommand("frontierAgent.openSettings", async () => {
+      await vscode.commands.executeCommand("workbench.view.extension.frontierAgent");
+      sidebar.openSettings();
+    }),
+
     vscode.commands.registerCommand("frontierAgent.cycleMode", async () => {
       const cfg = vscode.workspace.getConfiguration("frontierAgent");
       const current = cfg.get<AutonomyMode>("mode", "safe");
@@ -140,8 +145,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
 
     vscode.commands.registerCommand("frontierAgent.newSession", () => {
-      engine.resetSession();
-      vscode.window.showInformationMessage("Started a fresh FrontierAgent session.");
+      sidebar.resetSessionView();
     }),
   );
 

@@ -4,6 +4,17 @@ import { AutonomyMode, FrontierAgentEngine } from "../core/agentLoop.js";
 import { DEFAULT_MODELS, ProviderName } from "../core/providers.js";
 import { buildSidebarHtml } from "./sidebarHtml.js";
 
+const ALL_PROVIDERS: ProviderName[] = [
+  "gemini",
+  "anthropic",
+  "openai",
+  "openrouter",
+  "deepseek",
+  "groq",
+  "ollama",
+  "custom",
+];
+
 export class SidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = "frontierAgent.chatView";
   private view?: vscode.WebviewView;
@@ -26,12 +37,19 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       switch (msg.type) {
         case "ready":
           this.pushState();
+          await this.pushSettingsData();
           break;
         case "runPrompt":
           await this.handlePrompt(String(msg.prompt ?? ""));
           break;
         case "cancelTurn":
           this.abortController?.abort();
+          break;
+        case "requestSettings":
+          await this.pushSettingsData();
+          break;
+        case "saveSettings":
+          await this.handleSaveSettings(msg as Record<string, unknown>);
           break;
         case "configureProvider":
           await vscode.commands.executeCommand("frontierAgent.configureProvider");
@@ -46,6 +64,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           break;
         case "newSession":
           this.engine.resetSession();
+          this.view?.webview.postMessage({ type: "resetFeed" });
           break;
         case "attachSelection":
           this.attachActiveSelection();
@@ -65,6 +84,15 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     });
   }
 
+  openSettings(): void {
+    this.view?.webview.postMessage({ type: "openSettingsPanel" });
+  }
+
+  resetSessionView(): void {
+    this.engine.resetSession();
+    this.view?.webview.postMessage({ type: "resetFeed" });
+  }
+
   pushState(): void {
     const cfg = vscode.workspace.getConfiguration("frontierAgent");
     const provider = cfg.get<ProviderName>("provider", "gemini");
@@ -76,6 +104,56 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
   postSystemResult(text: string): void {
     this.view?.webview.postMessage({ type: "turnComplete", answer: text });
+  }
+
+  private async pushSettingsData(): Promise<void> {
+    const cfg = vscode.workspace.getConfiguration("frontierAgent");
+    const provider = cfg.get<ProviderName>("provider", "gemini");
+    const savedKeys: Record<string, boolean> = {};
+    for (const p of ALL_PROVIDERS) {
+      const val = await this.context.secrets.get(`frontierAgent.apiKey.${p}`);
+      savedKeys[p] = Boolean(val && val.trim().length > 0);
+    }
+
+    this.view?.webview.postMessage({
+      type: "settingsData",
+      provider,
+      model: cfg.get<string>("model") || DEFAULT_MODELS[provider],
+      apiBase: cfg.get<string>("apiBase", ""),
+      mode: cfg.get<AutonomyMode>("mode", "safe"),
+      maxSteps: cfg.get<number>("maxSteps", 25),
+      enableGrounding: cfg.get<boolean>("enableGrounding", true),
+      enableLoopGovernor: cfg.get<boolean>("enableLoopGovernor", true),
+      savedKeys,
+    });
+  }
+
+  private async handleSaveSettings(msg: Record<string, unknown>): Promise<void> {
+    const cfg = vscode.workspace.getConfiguration("frontierAgent");
+    const provider = String(msg.provider ?? "gemini") as ProviderName;
+    const model = String(msg.model ?? "") || DEFAULT_MODELS[provider];
+    const apiBase = String(msg.apiBase ?? "");
+    const mode = String(msg.mode ?? "safe") as AutonomyMode;
+    const maxSteps = Number(msg.maxSteps ?? 25);
+    const enableGrounding = Boolean(msg.enableGrounding ?? true);
+    const enableLoopGovernor = Boolean(msg.enableLoopGovernor ?? true);
+    const apiKey = String(msg.apiKey ?? "").trim();
+
+    await cfg.update("provider", provider, vscode.ConfigurationTarget.Global);
+    await cfg.update("model", model, vscode.ConfigurationTarget.Global);
+    await cfg.update("apiBase", apiBase, vscode.ConfigurationTarget.Global);
+    await cfg.update("mode", mode, vscode.ConfigurationTarget.Global);
+    await cfg.update("maxSteps", maxSteps, vscode.ConfigurationTarget.Global);
+    await cfg.update("enableGrounding", enableGrounding, vscode.ConfigurationTarget.Global);
+    await cfg.update("enableLoopGovernor", enableLoopGovernor, vscode.ConfigurationTarget.Global);
+
+    if (apiKey) {
+      await this.context.secrets.store(`frontierAgent.apiKey.${provider}`, apiKey);
+    }
+
+    this.pushState();
+    await this.pushSettingsData();
+    vscode.window.showInformationMessage(`FrontierAgent saved: ${provider} · ${model} (${mode.toUpperCase()})`);
   }
 
   private attachActiveSelection(): void {

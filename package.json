@@ -58,7 +58,7 @@
         {
           "type": "webview",
           "id": "frontierAgent.chatView",
-          "name": "FrontierAgent Runtime"
+          "name": "Chat"
         }
       ]
     },
@@ -66,6 +66,11 @@
       {
         "command": "frontierAgent.openChat",
         "title": "FrontierAgent: Open Agent Sidebar"
+      },
+      {
+        "command": "frontierAgent.openSettings",
+        "title": "Settings",
+        "icon": "$(gear)"
       },
       {
         "command": "frontierAgent.configureProvider",
@@ -77,7 +82,8 @@
       },
       {
         "command": "frontierAgent.undoCheckpoint",
-        "title": "FrontierAgent: Undo Last Checkpoint"
+        "title": "Undo Checkpoint",
+        "icon": "$(discard)"
       },
       {
         "command": "frontierAgent.webSearch",
@@ -89,9 +95,29 @@
       },
       {
         "command": "frontierAgent.newSession",
-        "title": "FrontierAgent: Start New Chat Session"
+        "title": "New Chat",
+        "icon": "$(add)"
       }
     ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "frontierAgent.newSession",
+          "when": "view == frontierAgent.chatView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "frontierAgent.undoCheckpoint",
+          "when": "view == frontierAgent.chatView",
+          "group": "navigation@2"
+        },
+        {
+          "command": "frontierAgent.openSettings",
+          "when": "view == frontierAgent.chatView",
+          "group": "navigation@3"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "frontierAgent.openChat",
