@@ -694,7 +694,7 @@ export function buildSidebarHtml(nonce: string): string {
       if (activeRunTraces.length > 0) {
         tracesHtml += "<div class='trace-list'>" + activeRunTraces.map((t) =>
           "<details class='trace'><summary>" + (t.success ? "✓ " : "✖ ") + escapeHtml(t.toolName) +
-          "</summary><pre>" + escapeHtml(JSON.stringify(t.args, null, 2)) + "\n\n" + escapeHtml(t.outputPreview) + "</pre></details>"
+          "</summary><pre>" + escapeHtml(JSON.stringify(t.args, null, 2)) + "\\n\\n" + escapeHtml(t.outputPreview) + "</pre></details>"
         ).join("") + "</div>";
       }
       if (msg.grounding) {
@@ -710,7 +710,7 @@ export function buildSidebarHtml(nonce: string): string {
       statusline.textContent = "";
       appendMessage("assistant", "Error", msg.text);
     } else if (msg.type === "insertText") {
-      promptInput.value = (promptInput.value ? promptInput.value + "\n\n" : "") + msg.text;
+      promptInput.value = (promptInput.value ? promptInput.value + "\\n\\n" : "") + msg.text;
       autoResize();
       promptInput.focus();
     }

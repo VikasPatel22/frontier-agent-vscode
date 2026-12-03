@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import vm from "node:vm";
 
 import { FrontierAgentEngine } from "../src/core/agentLoop.js";
 import { AgentCircuitBreaker } from "../src/core/circuit.js";
@@ -10,6 +11,7 @@ import { GroundVerifier } from "../src/core/grounding.js";
 import { ChatMessage, ModelClient, ModelCompletion, ProviderConfig, ToolDefinition } from "../src/core/providers.js";
 import { htmlToMarkdown } from "../src/core/search.js";
 import { WorkspaceSandbox } from "../src/core/workspace.js";
+import { buildSidebarHtml } from "../src/webview/sidebarHtml.js";
 
 function withTempWorkspace(fn: (dir: string) => Promise<void> | void): Promise<void> | void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "frontier-vscode-"));
@@ -158,4 +160,15 @@ test("FrontierAgentEngine runs end-to-end tool loop with SAFE approval, PLAN blo
     assert.equal(planRes.success, false);
     assert.ok(planRes.output.includes("Blocked in PLAN mode"));
   });
+});
+
+test("buildSidebarHtml emits syntactically valid webview JavaScript with settings controls", () => {
+  const html = buildSidebarHtml("nonce123");
+  const match = html.match(/<script nonce="nonce123">([\s\S]*?)<\/script>/);
+  assert.ok(match, "Expected webview script tag");
+  assert.doesNotThrow(() => new vm.Script(match[1]));
+  assert.ok(html.includes('id="settingsPanel"'));
+  assert.ok(html.includes('id="btnSaveSettings"'));
+  assert.ok(html.includes('id="btnModelQuick"'));
+  assert.ok(html.includes('id="actSettings"'));
 });

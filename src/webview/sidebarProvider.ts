@@ -18,6 +18,8 @@ const ALL_PROVIDERS: ProviderName[] = [
 export class SidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = "frontierAgent.chatView";
   private view?: vscode.WebviewView;
+  private ready = false;
+  private pendingOpenSettings = false;
   private abortController?: AbortController;
   private pendingApprovals = new Map<string, (approved: boolean) => void>();
 
@@ -29,6 +31,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
+    this.ready = false;
     webviewView.webview.options = { enableScripts: true };
     const nonce = crypto.randomBytes(16).toString("hex");
     webviewView.webview.html = buildSidebarHtml(nonce);
@@ -36,8 +39,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     webviewView.webview.onDidReceiveMessage(async (msg) => {
       switch (msg.type) {
         case "ready":
+          this.ready = true;
           this.pushState();
           await this.pushSettingsData();
+          if (this.pendingOpenSettings) {
+            this.pendingOpenSettings = false;
+            this.openSettings();
+          }
           break;
         case "runPrompt":
           await this.handlePrompt(String(msg.prompt ?? ""));
@@ -82,10 +90,21 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         }
       }
     });
+
+    webviewView.onDidDispose(() => {
+      this.view = undefined;
+      this.ready = false;
+    });
   }
 
   openSettings(): void {
-    this.view?.webview.postMessage({ type: "openSettingsPanel" });
+    if (this.view && this.ready) {
+      this.view.show?.(true);
+      void this.view.webview.postMessage({ type: "openSettingsPanel" });
+    } else {
+      this.pendingOpenSettings = true;
+      this.view?.show?.(true);
+    }
   }
 
   resetSessionView(): void {
