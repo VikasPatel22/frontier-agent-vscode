@@ -282,6 +282,21 @@ export function buildSidebarHtml(nonce: string): string {
     100% { opacity: 0.45; transform: rotate(360deg); }
   }
 
+  /* SVG icon replacements for emoji */
+  .icon {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    fill: currentColor;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vertical-align: -0.1em;
+  }
+  .icon.sparkle { animation: pulseSpin 2.4s linear infinite; }
+
   .audit-badge {
     font-size: 10px;
     padding: 2px 7px;
@@ -695,7 +710,7 @@ export function buildSidebarHtml(nonce: string): string {
       <button class="menu-item" id="actSearch"><span>Free web search</span><span class="hint">web</span></button>
       <button class="menu-item" id="actMode"><span>Cycle autonomy mode</span><span class="hint" id="modeHint">SAFE</span></button>
       <button class="menu-item" id="actUndo"><span>Undo last checkpoint</span><span class="hint">revert</span></button>
-      <button class="menu-item" id="actSettings"><span>Provider, API Key & Settings</span><span class="hint">⚙</span></button>
+      <button class="menu-item" id="actSettings"><span>Provider, API Key & Settings</span><span class="hint"><svg class="icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="3"/><path d="M19.42 15.19l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 12 4.79a7 7 0 0 0-1.41.34l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 19.21 12a7 7 0 0 0 .21 3.19l-1.42 1.42a5 5 0 0 0-1.06 1.06l-1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41-.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0-.34 1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0 .34-1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 4.79z"/></svg></span></button>
       <button class="menu-item" id="actNew"><span>New session</span><span class="hint">clear</span></button>
     </div>
 
@@ -703,8 +718,8 @@ export function buildSidebarHtml(nonce: string): string {
       <div class="model-menu-head">
         <span id="modelMenuProvider">Models</span>
         <div class="model-menu-actions">
-          <button class="mini-icon-btn" id="btnRefreshModels" title="Refresh models from endpoint">↻</button>
-          <button class="mini-icon-btn" id="btnModelMenuSettings" title="Configure Provider & API Key">⚙</button>
+          <button class="mini-icon-btn" id="btnRefreshModels" title="Refresh models from endpoint"><svg class="icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M23 4c0-1.1-.9-2-2-2H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v0M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z"/></svg></button>
+          <button class="mini-icon-btn" id="btnModelMenuSettings" title="Configure Provider & API Key"><svg class="icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="3"/><path d="M19.42 15.19l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 12 4.79a7 7 0 0 0-1.41.34l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 19.21 12a7 7 0 0 0 .21 3.19l-1.42 1.42a5 5 0 0 0-1.06 1.06l-1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41-.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0-.34 1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0 .34-1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 4.79z"/></svg></button>
         </div>
       </div>
       <input class="model-filter" id="modelFilterInput" type="text" placeholder="Filter models..." />
@@ -986,21 +1001,21 @@ export function buildSidebarHtml(nonce: string): string {
       return { icon: running ? "✦" : "✎", verb: running ? "Editing file" : "Edited file", target: shortTarget, isCmd: false, diffStats };
     }
     if (toolName === "read_file") {
-      return { icon: "📄", verb: running ? "Reading file" : "Read file", target: shortTarget, isCmd: false };
+      return { icon: "<svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><path d='M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z'/><polyline points='13 2 13 9 20 9'/></svg>", verb: running ? "Reading file" : "Read file", target: shortTarget, isCmd: false };
     }
     if (toolName === "list_dir") {
-      return { icon: "📁", verb: running ? "Listing dir" : "Listed dir", target: targetRaw || ".", isCmd: false };
+      return { icon: "<svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><path d='M10 20v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4z'/><path d='M14 2H6a2 2 0 0 0-2 2v4l2 2h6z'/></svg>", verb: running ? "Listing dir" : "Listed dir", target: targetRaw || ".", isCmd: false };
     }
     if (toolName === "run_command") {
       return { icon: ">_", verb: running ? "Running command" : "Ran command", target: String(a.command || ""), isCmd: true };
     }
     if (toolName === "web_search") {
-      return { icon: "🌐", verb: running ? "Searching web" : "Searched web", target: String(a.query || ""), isCmd: false };
+      return { icon: "<svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><circle cx='11' cy='11' r='8'/><line x1='21' y1='21' x2='16.65' y2='16.65'/></svg>", verb: running ? "Searching web" : "Searched web", target: String(a.query || ""), isCmd: false };
     }
     if (toolName === "web_scrape") {
-      return { icon: "🌐", verb: running ? "Scraping URL" : "Scraped URL", target: String(a.url || ""), isCmd: false };
+      return { icon: "<svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><path d='M17 2v2a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7V2z'/><path d='M13 9v2a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4h2a4 4 0 0 1 4 4z'/></svg>", verb: running ? "Scraping URL" : "Scraped URL", target: String(a.url || ""), isCmd: false };
     }
-    return { icon: "⚙", verb: toolName, target: shortTarget, isCmd: false };
+    return { icon: "<svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><circle cx='12' cy='12' r='3'/><path d='M19.42 15.19l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 12 4.79a7 7 0 0 0-1.41.34l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 19.21 12a7 7 0 0 0 .21 3.19l-1.42 1.42a5 5 0 0 0-1.06 1.06l-1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41-.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0-.34 1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0 .34-1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 4.79z'/></svg>", verb: toolName, target: shortTarget, isCmd: false };
   }
 
   function buildChipSummaryHtml(meta, trace) {
@@ -1164,7 +1179,7 @@ export function buildSidebarHtml(nonce: string): string {
       cfgLink.className = "btn-secondary";
       cfgLink.style.marginTop = "6px";
       cfgLink.style.width = "100%";
-      cfgLink.textContent = "Configure Provider & Endpoint ⚙";
+      cfgLink.textContent = "Configure Provider & Endpoint <svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><circle cx='12' cy='12' r='3'/><path d='M19.42 15.19l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 12 4.79a7 7 0 0 0-1.41.34l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 19.21 12a7 7 0 0 0 .21 3.19l-1.42 1.42a5 5 0 0 0-1.06 1.06l-1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41-.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0-.34 1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0 .34-1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 4.79z'/></svg>";
       cfgLink.addEventListener("click", openSettings);
       modelList.appendChild(empty);
       modelList.appendChild(cfgLink);
