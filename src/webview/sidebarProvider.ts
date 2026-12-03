@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import path from "node:path";
 import * as vscode from "vscode";
 import { AutonomyMode, FrontierAgentEngine } from "../core/agentLoop.js";
 import { DEFAULT_MODELS, ModelClient, ProviderName } from "../core/providers.js";
@@ -241,6 +242,76 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     this.view?.webview.postMessage({ type: "insertText", text: snippet });
   }
 
+  private buildEditorContext(): string {
+    const folders = vscode.workspace.workspaceFolders?.map((f) => f.uri.fsPath) ?? [];
+    const activeEditor = vscode.window.activeTextEditor ?? vscode.window.visibleTextEditors[0];
+
+    const openFilePaths: string[] = [];
+    const openTabLines: string[] = [];
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        const input = tab.input as { uri?: vscode.Uri } | undefined;
+        const uri = input?.uri;
+        if (uri && uri.scheme === "file") {
+          openFilePaths.push(uri.fsPath);
+          openTabLines.push(`- ${uri.fsPath}${tab.isActive ? " (active tab)" : ""}`);
+        } else if (tab.label) {
+          openTabLines.push(`- ${tab.label}${tab.isActive ? " (active tab)" : ""}`);
+        }
+      }
+    }
+
+    if (activeEditor && activeEditor.document.uri.scheme === "file") {
+      const p = activeEditor.document.uri.fsPath;
+      if (!openFilePaths.includes(p)) openFilePaths.push(p);
+    }
+
+    if (folders.length > 0) {
+      this.engine.workspace.setRootDir(folders[0]);
+    } else if (activeEditor && activeEditor.document.uri.scheme === "file") {
+      this.engine.workspace.setRootDir(path.dirname(activeEditor.document.uri.fsPath));
+    }
+    this.engine.workspace.setAllowedExternalFiles(openFilePaths);
+
+    const lines: string[] = [
+      "[VS Code Editor Context]",
+      `Workspace Folders: ${folders.length > 0 ? folders.join(", ") : "(none - single file mode)"}`,
+      `Tool Workspace Root: ${this.engine.workspace.rootDir}`,
+    ];
+
+    if (activeEditor) {
+      const doc = activeEditor.document;
+      const filePath = doc.uri.scheme === "file" ? doc.uri.fsPath : doc.fileName;
+      const cursorLine = activeEditor.selection.active.line + 1;
+      const cursorCol = activeEditor.selection.active.character + 1;
+      lines.push(
+        `Active Open File: ${filePath} (language: ${doc.languageId}, totalLines: ${doc.lineCount}, cursor: L${cursorLine}:C${cursorCol}, dirty: ${doc.isDirty})`,
+      );
+      if (!activeEditor.selection.isEmpty) {
+        const sel = doc.getText(activeEditor.selection).slice(0, 3000);
+        lines.push(`Active Selection:\n\`\`\`${doc.languageId}\n${sel}\n\`\`\``);
+      }
+
+      const maxLines = 180;
+      const startLine = doc.lineCount <= maxLines ? 0 : Math.max(0, activeEditor.selection.active.line - 70);
+      const endLine = Math.min(doc.lineCount - 1, startLine + maxLines - 1);
+      const snippetRange = new vscode.Range(startLine, 0, endLine, doc.lineAt(endLine).text.length);
+      const snippet = doc.getText(snippetRange).slice(0, 6000);
+      lines.push(
+        `Active File Content (lines ${startLine + 1}-${endLine + 1} of ${doc.lineCount}):\n\`\`\`${doc.languageId}\n${snippet}\n\`\`\``,
+      );
+    } else {
+      const activeTab = vscode.window.tabGroups.activeTabGroup?.activeTab;
+      lines.push(`Active Open File: ${activeTab ? activeTab.label : "(none)"}`);
+    }
+
+    if (openTabLines.length > 0) {
+      lines.push(`Open Tabs:\n${openTabLines.slice(0, 20).join("\n")}`);
+    }
+
+    return lines.join("\n");
+  }
+
   private async handlePrompt(prompt: string): Promise<void> {
     if (!prompt.trim()) return;
     this.abortController = new AbortController();
@@ -256,6 +327,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     this.engine.enableLoopGovernor = cfg.get<boolean>("enableLoopGovernor", true);
 
     const apiKey = await this.context.secrets.get(`frontierAgent.apiKey.${provider}`);
+    const editorContext = this.buildEditorContext();
 
     try {
       const result = await this.engine.runTurn(
@@ -263,6 +335,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         { provider, model, apiKey: apiKey ?? "", apiBase: apiBase || undefined },
         mode,
         {
+          editorContext,
           onStatus: (text) => this.view?.webview.postMessage({ type: "status", text }),
           onToolTrace: (trace) => this.view?.webview.postMessage({ type: "toolTrace", trace }),
           requestApproval: (toolName, args) =>

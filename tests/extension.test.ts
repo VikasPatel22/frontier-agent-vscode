@@ -228,3 +228,44 @@ test("ModelClient.listModels parses OpenAI-compatible, Gemini, Ollama, and Anthr
     globalThis.fetch = origFetch;
   }
 });
+
+test("WorkspaceSandbox allows whitelisted open external files and FrontierAgentEngine injects editorContext", async () => {
+  await withTempWorkspace(async (workspaceDir) => {
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "frontier-outside-"));
+    try {
+      const looseFile = path.join(outsideDir, "sup.py");
+      fs.writeFileSync(looseFile, "print('hello', 42)\n", "utf8");
+
+      const sb = new WorkspaceSandbox(workspaceDir);
+      assert.throws(() => sb.readFile(looseFile), /Security violation/);
+
+      sb.setAllowedExternalFiles([looseFile]);
+      assert.equal(sb.readFile(looseFile).content.trim(), "print('hello', 42)");
+      assert.equal(sb.readFile("sup.py").content.trim(), "print('hello', 42)");
+      assert.throws(() => sb.resolveSafe("../other.py"), /Security violation/);
+
+      let seenSystem = "";
+      class ContextCheckClient extends ModelClient {
+        async chat(_cfg: ProviderConfig, msgs: ChatMessage[]): Promise<ModelCompletion> {
+          seenSystem = msgs[0]?.content ?? "";
+          return { text: `The active open file is ${looseFile}.`, toolCalls: [] };
+        }
+      }
+
+      const engine = new FrontierAgentEngine({ workspace: sb, modelClient: new ContextCheckClient() });
+      const res = await engine.runTurn(
+        "which file is currently open?",
+        { provider: "custom", model: "default" },
+        "safe",
+        {
+          editorContext: `[VS Code Editor Context]\nActive Open File: ${looseFile} (language: python, totalLines: 1)`,
+        },
+      );
+      assert.ok(seenSystem.includes(looseFile));
+      assert.equal(res.grounding.isGrounded, true);
+      assert.ok(res.answer.includes(looseFile));
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+});

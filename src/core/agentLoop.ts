@@ -110,6 +110,7 @@ export interface TurnCallbacks {
   onStatus?: (status: string) => void;
   onToolTrace?: (trace: ToolTraceItem) => void;
   requestApproval?: (toolName: string, args: Record<string, unknown>) => Promise<boolean>;
+  editorContext?: string;
 }
 
 export interface FrontierEngineOptions {
@@ -120,6 +121,9 @@ export interface FrontierEngineOptions {
   enableGrounding?: boolean;
   enableLoopGovernor?: boolean;
 }
+
+const BASE_SYSTEM_PROMPT =
+  "You are FrontierAgent inside VS Code. Each turn may include live [VS Code Editor Context] with the active open file, cursor/selection, open tabs, and workspace root—use it directly to answer questions about the currently open file or code. Always read files before editing, apply minimal surgical diffs with `edit_file`, verify edits with `run_command`, and never invent file contents or numbers not observed in context or tools.";
 
 export class FrontierAgentEngine {
   readonly workspace: WorkspaceSandbox;
@@ -155,13 +159,15 @@ export class FrontierAgentEngine {
     if (this.messages.length === 0) {
       this.messages.push({
         role: "system",
-        content:
-          "You are FrontierAgent inside VS Code. Always read files before editing, apply minimal surgical diffs with `edit_file`, verify edits with `run_command`, and never invent file contents or numbers not observed in tools.",
+        content: BASE_SYSTEM_PROMPT,
       });
     }
 
     this.messages.push({ role: "user", content: userPrompt });
     const turnEvidence: string[] = [...this.evidenceChunks];
+    if (callbacks.editorContext) {
+      turnEvidence.push(callbacks.editorContext);
+    }
     const traces: ToolTraceItem[] = [];
     const breaker = new AgentCircuitBreaker({ maxSteps: this.maxSteps });
 
@@ -178,7 +184,13 @@ export class FrontierAgentEngine {
       }
 
       callbacks.onStatus?.(`Reasoning (${providerCfg.model || providerCfg.provider}, step ${step + 1})...`);
-      const completion = await this.client.chat(providerCfg, this.messages, activeTools, signal);
+      const chatMessages = callbacks.editorContext
+        ? [
+            { role: "system" as const, content: `${BASE_SYSTEM_PROMPT}\n\n${callbacks.editorContext}` },
+            ...this.messages.slice(1),
+          ]
+        : this.messages;
+      const completion = await this.client.chat(providerCfg, chatMessages, activeTools, signal);
 
       if (completion.toolCalls.length === 0) {
         finalAnswer = completion.text;

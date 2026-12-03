@@ -21,6 +21,11 @@ export interface CommandOutput {
   output: string;
 }
 
+function normalizePathKey(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 function isWithinRoot(candidate: string, root: string): boolean {
   const r = process.platform === "win32" ? root.toLowerCase() : root;
   const c = process.platform === "win32" ? candidate.toLowerCase() : candidate;
@@ -87,22 +92,65 @@ export class CheckpointStore {
 }
 
 export class WorkspaceSandbox {
-  readonly rootDir: string;
+  rootDir: string;
   readonly checkpoints: CheckpointStore;
+  private readonly allowedExternalFiles = new Map<string, string>();
 
   constructor(rootDir: string, checkpoints = new CheckpointStore()) {
     this.rootDir = path.resolve(rootDir);
     this.checkpoints = checkpoints;
   }
 
+  setRootDir(newRoot: string): void {
+    if (newRoot && newRoot.trim()) {
+      this.rootDir = path.resolve(newRoot);
+    }
+  }
+
+  setAllowedExternalFiles(filePaths: string[]): void {
+    this.allowedExternalFiles.clear();
+    for (const fp of filePaths) {
+      if (!fp || !fp.trim()) continue;
+      const abs = path.resolve(fp);
+      this.allowedExternalFiles.set(normalizePathKey(abs), abs);
+    }
+  }
+
   resolveSafe(targetPath: string): string {
     const resolved = path.isAbsolute(targetPath)
       ? path.resolve(targetPath)
       : path.resolve(this.rootDir, targetPath);
-    if (!isWithinRoot(resolved, this.rootDir)) {
-      throw new Error(`Security violation: path '${targetPath}' escapes workspace '${this.rootDir}'.`);
+    if (isWithinRoot(resolved, this.rootDir)) {
+      if (
+        !fs.existsSync(resolved) &&
+        !path.isAbsolute(targetPath) &&
+        !targetPath.includes("..") &&
+        !targetPath.includes("/") &&
+        !targetPath.includes("\\")
+      ) {
+        const extMatch = this.findUniqueExternalByBasename(targetPath);
+        if (extMatch) return extMatch;
+      }
+      return resolved;
     }
-    return resolved;
+    const externalExact = this.allowedExternalFiles.get(normalizePathKey(resolved));
+    if (externalExact) {
+      return externalExact;
+    }
+    throw new Error(`Security violation: path '${targetPath}' escapes workspace '${this.rootDir}'.`);
+  }
+
+  private findUniqueExternalByBasename(fileName: string): string | undefined {
+    const targetName = process.platform === "win32" ? fileName.toLowerCase() : fileName;
+    const matches = Array.from(this.allowedExternalFiles.values()).filter((abs) => {
+      const base = path.basename(abs);
+      return (process.platform === "win32" ? base.toLowerCase() : base) === targetName;
+    });
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  private displayPath(resolved: string): string {
+    return isWithinRoot(resolved, this.rootDir) ? path.relative(this.rootDir, resolved) || resolved : resolved;
   }
 
   readFile(targetPath: string, startLine?: number, endLine?: number): { content: string; totalLines: number } {
@@ -128,7 +176,7 @@ export class WorkspaceSandbox {
     const tmp = path.join(path.dirname(resolved), `.tmp_frontier_${crypto.randomUUID().slice(0, 8)}`);
     fs.writeFileSync(tmp, content, "utf8");
     fs.renameSync(tmp, resolved);
-    return `Wrote ${Buffer.byteLength(content, "utf8")} bytes to ${path.relative(this.rootDir, resolved) || resolved}`;
+    return `Wrote ${Buffer.byteLength(content, "utf8")} bytes to ${this.displayPath(resolved)}`;
   }
 
   editFile(targetPath: string, target: string, replacement: string): string {
@@ -144,7 +192,7 @@ export class WorkspaceSandbox {
     this.checkpoints.recordPreMutation(resolved);
     const updated = existing.split(target).join(replacement);
     fs.writeFileSync(resolved, updated, "utf8");
-    return `Applied surgical edit to ${path.relative(this.rootDir, resolved) || resolved}`;
+    return `Applied surgical edit to ${this.displayPath(resolved)}`;
   }
 
   listDir(targetPath = ".", recursive = false, maxEntries = 200): string[] {
