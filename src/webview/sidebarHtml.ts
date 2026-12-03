@@ -157,28 +157,123 @@ export function buildSidebarHtml(nonce: string): string {
     min-height: 16px;
   }
 
-  /* Sleek pill composer with Send & controls INSIDE */
+  /* Sleek 2-row composer matching reference pill-container + floating menus */
   .composer-wrap {
     padding: 6px 10px 10px;
     position: relative;
   }
 
-  .plus-menu {
+  .plus-menu,
+  .model-menu {
     position: absolute;
-    bottom: 62px;
+    bottom: calc(100% + 2px);
     left: 10px;
-    min-width: 190px;
     background: var(--vscode-menu-background, var(--vscode-editor-background));
     border: 1px solid var(--border);
-    border-radius: 10px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    padding: 5px;
+    border-radius: 12px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+    padding: 6px;
     display: none;
     flex-direction: column;
-    gap: 2px;
-    z-index: 20;
+    gap: 3px;
+    z-index: 25;
   }
-  .plus-menu.open { display: flex; }
+  .plus-menu {
+    min-width: 205px;
+  }
+  .model-menu {
+    right: 10px;
+    max-height: 270px;
+  }
+  .plus-menu.open,
+  .model-menu.open { display: flex; }
+
+  .model-menu-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 5px 5px;
+    border-bottom: 1px solid var(--border);
+    font-size: 10.5px;
+    font-weight: 600;
+    opacity: 0.85;
+  }
+  .model-menu-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .mini-icon-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--vscode-foreground);
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 11px;
+    cursor: pointer;
+    opacity: 0.78;
+  }
+  .mini-icon-btn:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .model-filter {
+    width: 100%;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, var(--border));
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-family: inherit;
+    outline: none;
+    margin: 3px 0;
+  }
+  .model-filter:focus {
+    border-color: var(--vscode-focusBorder, var(--accent));
+  }
+  .model-list {
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 185px;
+  }
+  .model-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    background: transparent;
+    border: none;
+    color: var(--vscode-foreground);
+    text-align: left;
+    padding: 6px 8px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    cursor: pointer;
+    font-family: var(--vscode-editor-font-family, inherit);
+  }
+  .model-opt:hover {
+    background: var(--vscode-list-hoverBackground, rgba(255,255,255,0.08));
+  }
+  .model-opt.active {
+    background: var(--accent-soft);
+    color: #fff;
+  }
+  .model-opt-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .model-empty {
+    padding: 8px 6px;
+    font-size: 11px;
+    opacity: 0.78;
+    line-height: 1.4;
+  }
+
   .menu-item {
     display: flex;
     align-items: center;
@@ -197,33 +292,65 @@ export function buildSidebarHtml(nonce: string): string {
   }
   .menu-item span.hint { opacity: 0.55; font-size: 10.5px; }
 
-  .pill-box {
+  .composer-box {
     display: flex;
-    align-items: center;
-    gap: 6px;
+    flex-direction: column;
+    gap: 9px;
     background: var(--vscode-input-background);
-    border: 1px solid var(--vscode-input-border, var(--border));
+    border: 1px solid var(--vscode-input-border, rgba(255, 255, 255, 0.15));
     border-radius: 20px;
-    padding: 4px 5px 4px 6px;
+    padding: 11px 11px 9px 12px;
     transition: border-color 0.15s ease;
   }
-  .pill-box:focus-within {
+  .composer-box:focus-within {
     border-color: var(--vscode-focusBorder, var(--accent));
   }
 
-  .icon-circle {
-    width: 26px;
-    height: 26px;
-    flex: 0 0 26px;
-    border-radius: 50%;
+  textarea#promptInput {
+    width: 100%;
+    min-width: 0;
+    height: 24px;
+    min-height: 24px;
+    max-height: 120px;
+    resize: none;
     border: none;
+    background: transparent;
+    color: var(--vscode-input-foreground);
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 20px;
+    padding: 2px 4px;
+    outline: none;
+    overflow-y: hidden;
+  }
+
+  .composer-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .composer-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .icon-circle {
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.08);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    font-size: 15px;
+    font-size: 16px;
     line-height: 1;
-    transition: opacity 0.15s ease, transform 0.1s ease;
+    transition: background 0.15s ease, transform 0.1s ease;
   }
   .icon-circle:active { transform: scale(0.95); }
 
@@ -233,55 +360,71 @@ export function buildSidebarHtml(nonce: string): string {
   }
   .btn-plus:hover { background: rgba(255, 255, 255, 0.15); }
 
-  .btn-send {
-    background: var(--accent);
-    color: #ffffff;
-    font-size: 13px;
-    font-weight: 700;
-  }
-  .btn-send:hover { opacity: 0.9; }
-  .btn-stop {
-    background: var(--err);
-    color: #ffffff;
-    font-size: 10px;
-    display: none;
-  }
-
-  textarea#promptInput {
-    flex: 1;
+  .model-pill {
+    height: 30px;
+    max-width: 100%;
     min-width: 0;
-    height: 26px;
-    min-height: 26px;
-    max-height: 110px;
-    resize: none;
-    border: none;
-    background: transparent;
-    color: var(--vscode-input-foreground);
-    font-family: inherit;
-    font-size: 12.5px;
-    line-height: 18px;
-    padding: 4px 2px;
-    outline: none;
-    overflow-y: auto;
-  }
-
-  .inline-trigger {
-    background: transparent;
-    border: none;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.08);
     color: var(--vscode-foreground);
-    opacity: 0.72;
-    font-size: 10.5px;
+    padding: 0 11px;
+    font-size: 11.5px;
+    font-weight: 500;
     cursor: pointer;
-    padding: 3px 5px;
-    border-radius: 6px;
-    white-space: nowrap;
-    max-width: 96px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.15s ease;
+  }
+  .model-pill:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .model-chip-label {
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .inline-trigger:hover {
-    opacity: 1;
-    background: rgba(255, 255, 255, 0.07);
+  .model-pill .caret {
+    font-size: 10px;
+    opacity: 0.72;
+    flex-shrink: 0;
+  }
+
+  .btn-send-pill {
+    height: 32px;
+    flex: 0 0 auto;
+    border-radius: 999px;
+    border: none;
+    padding: 0 14px;
+    background: #8b5cf6;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    box-shadow: 0 2px 14px rgba(139, 92, 246, 0.42);
+    transition: opacity 0.15s ease, transform 0.1s ease;
+  }
+  .btn-send-pill:hover { opacity: 0.92; }
+  .btn-send-pill:active { transform: scale(0.96); }
+
+  .btn-stop-pill {
+    height: 32px;
+    flex: 0 0 auto;
+    border-radius: 999px;
+    border: none;
+    padding: 0 13px;
+    background: var(--err);
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: none;
+    align-items: center;
+    gap: 5px;
   }
 
   /* Settings Overlay Panel */
@@ -376,17 +519,39 @@ export function buildSidebarHtml(nonce: string): string {
     <div class="plus-menu" id="plusMenu">
       <button class="menu-item" id="actSelection"><span>Attach editor selection</span><span class="hint">@sel</span></button>
       <button class="menu-item" id="actSearch"><span>Free web search</span><span class="hint">web</span></button>
+      <button class="menu-item" id="actMode"><span>Cycle autonomy mode</span><span class="hint" id="modeHint">SAFE</span></button>
       <button class="menu-item" id="actUndo"><span>Undo last checkpoint</span><span class="hint">revert</span></button>
       <button class="menu-item" id="actSettings"><span>Provider, API Key & Settings</span><span class="hint">⚙</span></button>
       <button class="menu-item" id="actNew"><span>New session</span><span class="hint">clear</span></button>
     </div>
 
-    <div class="pill-box">
-      <button class="icon-circle btn-plus" id="btnPlus" title="Actions & Settings">+</button>
-      <textarea id="promptInput" rows="1" placeholder="Ask, build, inspect..."></textarea>
-      <button class="inline-trigger" id="btnModelQuick" title="Click to configure provider, API key & model">gemini-2.5 ▾</button>
-      <button class="icon-circle btn-send" id="btnSend" title="Send (Enter)">↑</button>
-      <button class="icon-circle btn-stop" id="btnStop" title="Stop turn">■</button>
+    <div class="model-menu" id="modelMenu">
+      <div class="model-menu-head">
+        <span id="modelMenuProvider">Models</span>
+        <div class="model-menu-actions">
+          <button class="mini-icon-btn" id="btnRefreshModels" title="Refresh models from endpoint">↻</button>
+          <button class="mini-icon-btn" id="btnModelMenuSettings" title="Configure Provider & API Key">⚙</button>
+        </div>
+      </div>
+      <input class="model-filter" id="modelFilterInput" type="text" placeholder="Filter models..." />
+      <div class="model-list" id="modelList">
+        <div class="model-empty">Loading models from endpoint...</div>
+      </div>
+    </div>
+
+    <div class="composer-box">
+      <textarea id="promptInput" rows="1" placeholder="Ask anything..."></textarea>
+      <div class="composer-toolbar">
+        <div class="composer-left">
+          <button class="icon-circle btn-plus" id="btnPlus" title="Actions & Settings">+</button>
+          <button class="model-pill" id="btnModelQuick" title="Switch model from endpoint">
+            <span class="model-chip-label" id="modelChipLabel">gemini-2.5</span>
+            <span class="caret">▾</span>
+          </button>
+        </div>
+        <button class="btn-send-pill" id="btnSend" title="Send (Enter)">↑ Send</button>
+        <button class="btn-stop-pill" id="btnStop" title="Stop turn">■ Stop</button>
+      </div>
     </div>
   </div>
 
@@ -412,8 +577,12 @@ export function buildSidebarHtml(nonce: string): string {
       </div>
 
       <div class="field">
-        <label for="cfgModel">Model ID</label>
+        <label for="cfgModel">
+          <span>Model ID</span>
+          <button type="button" class="mini-icon-btn" id="btnFetchSettingsModels" title="Fetch models from configured endpoint">Fetch models ↻</button>
+        </label>
         <input id="cfgModel" type="text" placeholder="gemini-2.5-flash" />
+        <select id="cfgModelSelect" style="display:none;margin-top:4px;"></select>
       </div>
 
       <div class="field">
@@ -466,6 +635,12 @@ export function buildSidebarHtml(nonce: string): string {
   const statusline = document.getElementById("statusline");
   const approvalHost = document.getElementById("approvalHost");
   const plusMenu = document.getElementById("plusMenu");
+  const modelMenu = document.getElementById("modelMenu");
+  const modelList = document.getElementById("modelList");
+  const modelFilterInput = document.getElementById("modelFilterInput");
+  const modelMenuProvider = document.getElementById("modelMenuProvider");
+  const modelChipLabel = document.getElementById("modelChipLabel");
+  const modeHint = document.getElementById("modeHint");
   const btnPlus = document.getElementById("btnPlus");
   const btnModelQuick = document.getElementById("btnModelQuick");
   const btnSend = document.getElementById("btnSend");
@@ -474,6 +649,7 @@ export function buildSidebarHtml(nonce: string): string {
 
   const cfgProvider = document.getElementById("cfgProvider");
   const cfgModel = document.getElementById("cfgModel");
+  const cfgModelSelect = document.getElementById("cfgModelSelect");
   const cfgApiKey = document.getElementById("cfgApiKey");
   const cfgApiBase = document.getElementById("cfgApiBase");
   const cfgMode = document.getElementById("cfgMode");
@@ -495,6 +671,11 @@ export function buildSidebarHtml(nonce: string): string {
 
   let activeRunTraces = [];
   let savedKeyMap = {};
+  let availableModels = [];
+  let currentModel = "gemini-2.5-flash";
+  let currentProvider = "gemini";
+  let modelsError = "";
+  let modelsLoading = false;
 
   function removeEmptyState() {
     const el = document.getElementById("emptyState");
@@ -528,14 +709,17 @@ export function buildSidebarHtml(nonce: string): string {
   }
 
   function autoResize() {
-    promptInput.style.height = "26px";
-    promptInput.style.height = Math.min(110, promptInput.scrollHeight) + "px";
+    promptInput.style.height = "24px";
+    const nextH = Math.min(120, promptInput.scrollHeight);
+    promptInput.style.height = nextH + "px";
+    promptInput.style.overflowY = promptInput.scrollHeight > 120 ? "auto" : "hidden";
   }
 
   function submitPrompt() {
     const text = promptInput.value.trim();
     if (!text) return;
     plusMenu.classList.remove("open");
+    modelMenu.classList.remove("open");
     activeRunTraces = [];
     appendMessage("user", "", text);
     promptInput.value = "";
@@ -547,6 +731,7 @@ export function buildSidebarHtml(nonce: string): string {
 
   function openSettings() {
     plusMenu.classList.remove("open");
+    modelMenu.classList.remove("open");
     vscode.postMessage({ type: "requestSettings" });
     settingsPanel.classList.add("open");
   }
@@ -554,6 +739,100 @@ export function buildSidebarHtml(nonce: string): string {
   function closeSettings() {
     settingsPanel.classList.remove("open");
     cfgApiKey.value = "";
+  }
+
+  function requestEndpointModels(fromSettings) {
+    modelsLoading = true;
+    modelsError = "";
+    renderModelMenu();
+    if (fromSettings) {
+      vscode.postMessage({
+        type: "listModels",
+        provider: cfgProvider.value,
+        apiBase: cfgApiBase.value.trim(),
+        apiKey: cfgApiKey.value.trim()
+      });
+    } else {
+      vscode.postMessage({ type: "listModels" });
+    }
+  }
+
+  function renderModelMenu() {
+    modelMenuProvider.textContent = (currentProvider || "provider").toUpperCase() + " models";
+    modelList.innerHTML = "";
+
+    if (modelsLoading && availableModels.length === 0) {
+      modelFilterInput.style.display = "none";
+      const empty = document.createElement("div");
+      empty.className = "model-empty";
+      empty.textContent = "Fetching models from endpoint...";
+      modelList.appendChild(empty);
+      return;
+    }
+
+    const q = modelFilterInput.value.trim().toLowerCase();
+    const list = availableModels.filter((m) => !q || m.toLowerCase().includes(q));
+    modelFilterInput.style.display = availableModels.length > 5 ? "block" : "none";
+
+    if (list.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "model-empty";
+      if (modelsError) {
+        empty.textContent = modelsError + " ";
+      } else if (availableModels.length === 0) {
+        empty.textContent = "No models returned by endpoint yet. ";
+      } else {
+        empty.textContent = "No matching models.";
+      }
+      const cfgLink = document.createElement("button");
+      cfgLink.className = "btn-secondary";
+      cfgLink.style.marginTop = "6px";
+      cfgLink.style.width = "100%";
+      cfgLink.textContent = "Configure Provider & Endpoint ⚙";
+      cfgLink.addEventListener("click", openSettings);
+      modelList.appendChild(empty);
+      modelList.appendChild(cfgLink);
+      return;
+    }
+
+    list.forEach((m) => {
+      const btn = document.createElement("button");
+      btn.className = "model-opt" + (m === currentModel ? " active" : "");
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "model-opt-name";
+      nameSpan.textContent = m;
+      const checkSpan = document.createElement("span");
+      checkSpan.textContent = m === currentModel ? "✓" : "";
+      btn.appendChild(nameSpan);
+      btn.appendChild(checkSpan);
+      btn.addEventListener("click", () => {
+        currentModel = m;
+        modelChipLabel.textContent = m.replace(/-latest$/, "");
+        modelMenu.classList.remove("open");
+        vscode.postMessage({ type: "selectModel", model: m });
+      });
+      modelList.appendChild(btn);
+    });
+  }
+
+  function syncSettingsModelSelect() {
+    if (!availableModels || availableModels.length === 0) {
+      cfgModelSelect.style.display = "none";
+      return;
+    }
+    cfgModelSelect.innerHTML = "";
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "-- Pick from " + availableModels.length + " endpoint models --";
+    cfgModelSelect.appendChild(placeholder);
+    availableModels.forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m;
+      if (m === cfgModel.value) opt.selected = true;
+      cfgModelSelect.appendChild(opt);
+    });
+    cfgModelSelect.style.display = "block";
   }
 
   btnSend.addEventListener("click", submitPrompt);
@@ -568,15 +847,49 @@ export function buildSidebarHtml(nonce: string): string {
 
   btnPlus.addEventListener("click", (e) => {
     e.stopPropagation();
+    modelMenu.classList.remove("open");
     plusMenu.classList.toggle("open");
   });
+
+  btnModelQuick.addEventListener("click", (e) => {
+    e.stopPropagation();
+    plusMenu.classList.remove("open");
+    const willOpen = !modelMenu.classList.contains("open");
+    modelMenu.classList.toggle("open");
+    if (willOpen) {
+      modelFilterInput.value = "";
+      requestEndpointModels(false);
+    }
+  });
+
+  modelFilterInput.addEventListener("input", renderModelMenu);
+  document.getElementById("btnRefreshModels").addEventListener("click", (e) => {
+    e.stopPropagation();
+    requestEndpointModels(false);
+  });
+  document.getElementById("btnModelMenuSettings").addEventListener("click", openSettings);
+  document.getElementById("btnFetchSettingsModels").addEventListener("click", () => {
+    requestEndpointModels(true);
+  });
+  cfgModelSelect.addEventListener("change", () => {
+    if (cfgModelSelect.value) {
+      cfgModel.value = cfgModelSelect.value;
+    }
+  });
+
   document.addEventListener("click", (e) => {
     if (!plusMenu.contains(e.target) && e.target !== btnPlus) {
       plusMenu.classList.remove("open");
     }
+    if (!modelMenu.contains(e.target) && !btnModelQuick.contains(e.target)) {
+      modelMenu.classList.remove("open");
+    }
   });
 
-  btnModelQuick.addEventListener("click", openSettings);
+  document.getElementById("actMode").addEventListener("click", () => {
+    plusMenu.classList.remove("open");
+    vscode.postMessage({ type: "cycleMode" });
+  });
   document.getElementById("actSettings").addEventListener("click", openSettings);
   document.getElementById("actSelection").addEventListener("click", () => {
     plusMenu.classList.remove("open");
@@ -608,6 +921,7 @@ export function buildSidebarHtml(nonce: string): string {
   cfgProvider.addEventListener("change", () => {
     const prov = cfgProvider.value;
     cfgModel.value = DEFAULT_MODELS[prov] || "";
+    cfgModelSelect.style.display = "none";
     updateKeyStatusLabel(prov);
   });
 
@@ -644,8 +958,20 @@ export function buildSidebarHtml(nonce: string): string {
   window.addEventListener("message", (event) => {
     const msg = event.data;
     if (msg.type === "state") {
-      const shortModel = (msg.model || msg.provider || "gemini").replace(/-latest$/, "");
-      btnModelQuick.textContent = shortModel + " · " + String(msg.mode || "safe").toLowerCase() + " ▾";
+      currentProvider = msg.provider || "gemini";
+      currentModel = msg.model || DEFAULT_MODELS[currentProvider] || "gemini-2.5-flash";
+      const shortModel = currentModel.replace(/-latest$/, "");
+      modelChipLabel.textContent = shortModel;
+      if (modeHint) modeHint.textContent = String(msg.mode || "safe").toUpperCase();
+      if (modelMenu.classList.contains("open")) renderModelMenu();
+    } else if (msg.type === "modelsList") {
+      modelsLoading = false;
+      currentProvider = msg.provider || currentProvider;
+      if (msg.currentModel) currentModel = msg.currentModel;
+      availableModels = Array.isArray(msg.models) ? msg.models : [];
+      modelsError = msg.error || "";
+      renderModelMenu();
+      syncSettingsModelSelect();
     } else if (msg.type === "openSettingsPanel") {
       openSettings();
     } else if (msg.type === "settingsData") {

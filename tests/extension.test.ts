@@ -162,7 +162,7 @@ test("FrontierAgentEngine runs end-to-end tool loop with SAFE approval, PLAN blo
   });
 });
 
-test("buildSidebarHtml emits syntactically valid webview JavaScript with settings controls", () => {
+test("buildSidebarHtml emits syntactically valid webview JavaScript with settings and model controls", () => {
   const html = buildSidebarHtml("nonce123");
   const match = html.match(/<script nonce="nonce123">([\s\S]*?)<\/script>/);
   assert.ok(match, "Expected webview script tag");
@@ -170,5 +170,61 @@ test("buildSidebarHtml emits syntactically valid webview JavaScript with setting
   assert.ok(html.includes('id="settingsPanel"'));
   assert.ok(html.includes('id="btnSaveSettings"'));
   assert.ok(html.includes('id="btnModelQuick"'));
+  assert.ok(html.includes('id="modelMenu"'));
+  assert.ok(html.includes('id="modelList"'));
+  assert.ok(html.includes('id="cfgModelSelect"'));
+  assert.ok(html.includes('id="btnFetchSettingsModels"'));
   assert.ok(html.includes('id="actSettings"'));
+});
+
+test("ModelClient.listModels parses OpenAI-compatible, Gemini, Ollama, and Anthropic endpoints", async () => {
+  const origFetch = globalThis.fetch;
+  const client = new ModelClient();
+  try {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/api/tags")) {
+        return new Response(JSON.stringify({ models: [{ name: "qwen2.5-coder:latest" }, { name: "llama3.2:latest" }] }), {
+          status: 200,
+        });
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] },
+              { name: "models/embedding-001", supportedGenerationMethods: ["embedContent"] },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("api.anthropic.com")) {
+        return new Response(JSON.stringify({ data: [{ id: "claude-3-7-sonnet-latest" }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ data: [{ id: "model-alpha" }, { id: "model-beta" }] }), { status: 200 });
+    }) as typeof fetch;
+
+    const customModels = await client.listModels({
+      provider: "custom",
+      model: "default",
+      apiBase: "http://localhost:8000/v1",
+    });
+    assert.deepEqual(customModels, ["model-alpha", "model-beta"]);
+
+    const geminiModels = await client.listModels({ provider: "gemini", model: "gemini-2.5-flash", apiKey: "k" });
+    assert.deepEqual(geminiModels, ["gemini-2.5-flash"]);
+
+    const ollamaModels = await client.listModels({ provider: "ollama", model: "qwen2.5-coder:latest" });
+    assert.deepEqual(ollamaModels, ["qwen2.5-coder:latest", "llama3.2:latest"]);
+
+    const claudeModels = await client.listModels({
+      provider: "anthropic",
+      model: "claude-3-7-sonnet-latest",
+      apiKey: "k",
+    });
+    assert.deepEqual(claudeModels, ["claude-3-7-sonnet-latest"]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

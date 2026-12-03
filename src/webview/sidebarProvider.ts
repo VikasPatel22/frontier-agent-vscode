@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import * as vscode from "vscode";
 import { AutonomyMode, FrontierAgentEngine } from "../core/agentLoop.js";
-import { DEFAULT_MODELS, ProviderName } from "../core/providers.js";
+import { DEFAULT_MODELS, ModelClient, ProviderName } from "../core/providers.js";
 import { buildSidebarHtml } from "./sidebarHtml.js";
 
 const ALL_PROVIDERS: ProviderName[] = [
@@ -22,6 +22,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   private pendingOpenSettings = false;
   private abortController?: AbortController;
   private pendingApprovals = new Map<string, (approved: boolean) => void>();
+  private readonly modelClient = new ModelClient();
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -42,10 +43,17 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           this.ready = true;
           this.pushState();
           await this.pushSettingsData();
+          void this.pushModelsList();
           if (this.pendingOpenSettings) {
             this.pendingOpenSettings = false;
             this.openSettings();
           }
+          break;
+        case "listModels":
+          await this.pushModelsList(msg as Record<string, unknown>);
+          break;
+        case "selectModel":
+          await this.handleSelectModel(String(msg.model ?? ""));
           break;
         case "runPrompt":
           await this.handlePrompt(String(msg.prompt ?? ""));
@@ -172,7 +180,52 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     this.pushState();
     await this.pushSettingsData();
+    void this.pushModelsList();
     vscode.window.showInformationMessage(`FrontierAgent saved: ${provider} · ${model} (${mode.toUpperCase()})`);
+  }
+
+  private async handleSelectModel(model: string): Promise<void> {
+    const trimmed = model.trim();
+    if (!trimmed) return;
+    const cfg = vscode.workspace.getConfiguration("frontierAgent");
+    await cfg.update("model", trimmed, vscode.ConfigurationTarget.Global);
+    this.pushState();
+    await this.pushSettingsData();
+  }
+
+  private async pushModelsList(override?: Record<string, unknown>): Promise<void> {
+    const cfg = vscode.workspace.getConfiguration("frontierAgent");
+    const provider = String(override?.provider ?? cfg.get<ProviderName>("provider", "gemini")) as ProviderName;
+    const currentModel = cfg.get<string>("model") || DEFAULT_MODELS[provider];
+    const apiBase = String(override?.apiBase ?? cfg.get<string>("apiBase", "")).trim();
+    const overrideKey = String(override?.apiKey ?? "").trim();
+    const storedKey = await this.context.secrets.get(`frontierAgent.apiKey.${provider}`);
+    const apiKey = overrideKey || storedKey || "";
+
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 10000);
+    try {
+      const models = await this.modelClient.listModels(
+        { provider, model: currentModel, apiKey, apiBase: apiBase || undefined },
+        ac.signal,
+      );
+      this.view?.webview.postMessage({
+        type: "modelsList",
+        provider,
+        currentModel,
+        models,
+      });
+    } catch (err) {
+      this.view?.webview.postMessage({
+        type: "modelsList",
+        provider,
+        currentModel,
+        models: [],
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private attachActiveSelection(): void {

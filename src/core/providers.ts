@@ -64,6 +64,65 @@ export interface ProviderConfig {
 }
 
 export class ModelClient {
+  async listModels(cfg: ProviderConfig, signal?: AbortSignal): Promise<string[]> {
+    const provider = cfg.provider;
+    const apiKey = (cfg.apiKey ?? "").trim();
+
+    if (provider === "gemini") {
+      if (!apiKey) throw new Error("API key is required to list Gemini models.");
+      const base = (cfg.apiBase || DEFAULT_BASES.gemini).replace(/\/+$/, "");
+      const resp = await fetch(`${base}/models?key=${encodeURIComponent(apiKey)}`, { signal });
+      if (!resp.ok) throw new Error(`Gemini HTTP ${resp.status}: ${await resp.text()}`);
+      const data = (await resp.json()) as {
+        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+      };
+      const filtered = (data.models ?? []).filter(
+        (m) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes("generateContent"),
+      );
+      const source = filtered.length > 0 ? filtered : (data.models ?? []);
+      return Array.from(
+        new Set(source.map((m) => (m.name ?? "").replace(/^models\//, "")).filter(Boolean)),
+      );
+    }
+
+    if (provider === "anthropic") {
+      if (!apiKey) throw new Error("API key is required to list Anthropic models.");
+      const base = (cfg.apiBase || DEFAULT_BASES.anthropic).replace(/\/+$/, "");
+      const resp = await fetch(`${base}/models`, {
+        headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+        signal,
+      });
+      if (!resp.ok) throw new Error(`Anthropic HTTP ${resp.status}: ${await resp.text()}`);
+      const data = (await resp.json()) as { data?: Array<{ id?: string }> };
+      return Array.from(new Set((data.data ?? []).map((m) => m.id ?? "").filter(Boolean)));
+    }
+
+    if (provider === "ollama") {
+      const base = (cfg.apiBase || DEFAULT_BASES.ollama).replace(/\/+$/, "");
+      const resp = await fetch(`${base}/api/tags`, { signal });
+      if (!resp.ok) throw new Error(`Ollama HTTP ${resp.status}: ${await resp.text()}`);
+      const data = (await resp.json()) as { models?: Array<{ name?: string; model?: string }> };
+      return Array.from(
+        new Set((data.models ?? []).map((m) => m.name || m.model || "").filter(Boolean)),
+      );
+    }
+
+    const base = (cfg.apiBase || (provider !== "custom" ? DEFAULT_BASES[provider] : "")).replace(/\/+$/, "");
+    if (!base) {
+      throw new Error("Configure Custom Base URL first to fetch models.");
+    }
+    const headers: Record<string, string> = {};
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    const resp = await fetch(`${base}/models`, { headers, signal });
+    if (!resp.ok) throw new Error(`Endpoint HTTP ${resp.status}: ${await resp.text()}`);
+    const data = (await resp.json()) as {
+      data?: Array<{ id?: string; name?: string }>;
+      models?: Array<{ id?: string; name?: string }>;
+    };
+    const items = data.data ?? data.models ?? [];
+    return Array.from(new Set(items.map((m) => m.id || m.name || "").filter(Boolean)));
+  }
+
   async chat(
     cfg: ProviderConfig,
     messages: ChatMessage[],
