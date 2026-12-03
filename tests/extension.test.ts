@@ -135,6 +135,8 @@ test("FrontierAgentEngine runs end-to-end tool loop with SAFE approval, PLAN blo
     const engine = new FrontierAgentEngine({ workspace: sb, modelClient: new MockClient() });
 
     const approvals: string[] = [];
+    const timelineKinds: string[] = [];
+    let editAdded = 0;
     const res = await engine.runTurn(
       "Bump version",
       { provider: "gemini", model: "gemini-2.5-flash" },
@@ -144,10 +146,20 @@ test("FrontierAgentEngine runs end-to-end tool loop with SAFE approval, PLAN blo
           approvals.push(toolName);
           return true;
         },
+        onTimelineEvent: (ev) => {
+          timelineKinds.push(ev.kind);
+          if (ev.kind === "tool_done" && ev.trace.toolName === "edit_file" && ev.diffStats) {
+            editAdded = ev.diffStats.added;
+          }
+        },
       },
     );
 
     assert.deepEqual(approvals, ["edit_file"]);
+    assert.ok(timelineKinds.includes("thought"));
+    assert.ok(timelineKinds.includes("tool_start"));
+    assert.ok(timelineKinds.includes("tool_done"));
+    assert.equal(editAdded, 1);
     assert.equal(res.traces.length, 2);
     assert.equal(res.grounding.isGrounded, true);
     assert.equal(fs.readFileSync(targetFile, "utf8"), "export const version = 200;\n");
@@ -175,6 +187,9 @@ test("buildSidebarHtml emits syntactically valid webview JavaScript with setting
   assert.ok(html.includes('id="cfgModelSelect"'));
   assert.ok(html.includes('id="btnFetchSettingsModels"'));
   assert.ok(html.includes('id="actSettings"'));
+  assert.ok(html.includes("min-height: 0;"));
+  assert.ok(html.includes("working-row"));
+  assert.ok(html.includes("timeline-stem"));
 });
 
 test("ModelClient.listModels parses OpenAI-compatible, Gemini, Ollama, and Anthropic endpoints", async () => {

@@ -91,6 +91,16 @@ export const AGENT_TOOLS: ToolDefinition[] = [
   },
 ];
 
+export interface DiffStats {
+  added: number;
+  removed: number;
+}
+
+export type TimelineEvent =
+  | { kind: "thought"; step: number; durationSec: number; preview?: string }
+  | { kind: "tool_start"; id: string; toolName: string; args: Record<string, unknown>; diffStats?: DiffStats }
+  | { kind: "tool_done"; id: string; trace: ToolTraceItem; diffStats?: DiffStats };
+
 export interface ToolTraceItem {
   toolName: string;
   args: Record<string, unknown>;
@@ -109,8 +119,26 @@ export interface AgentTurnResult {
 export interface TurnCallbacks {
   onStatus?: (status: string) => void;
   onToolTrace?: (trace: ToolTraceItem) => void;
+  onTimelineEvent?: (event: TimelineEvent) => void;
   requestApproval?: (toolName: string, args: Record<string, unknown>) => Promise<boolean>;
   editorContext?: string;
+}
+
+function computeDiffStats(toolName: string, args: Record<string, unknown>): DiffStats | undefined {
+  if (toolName === "write_file") {
+    const content = String(args.content ?? "");
+    const lines = content ? content.split(/\r?\n/).length : 0;
+    return { added: lines, removed: 0 };
+  }
+  if (toolName === "edit_file") {
+    const target = String(args.target ?? "");
+    const replacement = String(args.replacement ?? "");
+    return {
+      added: replacement ? replacement.split(/\r?\n/).length : 0,
+      removed: target ? target.split(/\r?\n/).length : 0,
+    };
+  }
+  return undefined;
 }
 
 export interface FrontierEngineOptions {
@@ -190,13 +218,25 @@ export class FrontierAgentEngine {
             ...this.messages.slice(1),
           ]
         : this.messages;
+      const stepStartMs = Date.now();
       const completion = await this.client.chat(providerCfg, chatMessages, activeTools, signal);
+      const durationSec = Math.max(1, Math.round((Date.now() - stepStartMs) / 1000));
 
       if (completion.toolCalls.length === 0) {
+        if (traces.length > 0) {
+          callbacks.onTimelineEvent?.({ kind: "thought", step: step + 1, durationSec });
+        }
         finalAnswer = completion.text;
         this.messages.push({ role: "assistant", content: completion.text });
         break;
       }
+
+      callbacks.onTimelineEvent?.({
+        kind: "thought",
+        step: step + 1,
+        durationSec,
+        preview: completion.text?.trim() || undefined,
+      });
 
       this.messages.push({
         role: "assistant",
@@ -205,7 +245,17 @@ export class FrontierAgentEngine {
       });
 
       let interruptedByGovernor = false;
+      let tcIndex = 0;
       for (const tc of completion.toolCalls) {
+        const callId = tc.id || `tc_${step}_${tcIndex++}`;
+        const diffStats = computeDiffStats(tc.name, tc.args);
+        callbacks.onTimelineEvent?.({
+          kind: "tool_start",
+          id: callId,
+          toolName: tc.name,
+          args: tc.args,
+          diffStats,
+        });
         const execOut = await this.executeToolCall(tc, mode, callbacks.requestApproval);
         const trace: ToolTraceItem = {
           toolName: tc.name,
@@ -215,6 +265,7 @@ export class FrontierAgentEngine {
         };
         traces.push(trace);
         callbacks.onToolTrace?.(trace);
+        callbacks.onTimelineEvent?.({ kind: "tool_done", id: callId, trace, diffStats });
 
         if (execOut.success && execOut.output) {
           turnEvidence.push(execOut.output);

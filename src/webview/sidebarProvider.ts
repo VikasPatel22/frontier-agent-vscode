@@ -338,6 +338,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           editorContext,
           onStatus: (text) => this.view?.webview.postMessage({ type: "status", text }),
           onToolTrace: (trace) => this.view?.webview.postMessage({ type: "toolTrace", trace }),
+          onTimelineEvent: (event) => this.view?.webview.postMessage({ type: "timeline", event }),
           requestApproval: (toolName, args) =>
             new Promise<boolean>((resolve) => {
               const id = crypto.randomUUID().slice(0, 8);

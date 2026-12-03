@@ -10,37 +10,51 @@ export function buildSidebarHtml(nonce: string): string {
 <title>FrontierAgent</title>
 <style>
   :root {
-    --accent: #7c3aed;
-    --accent-soft: rgba(124, 58, 237, 0.16);
+    --accent: #8b5cf6;
+    --accent-soft: rgba(139, 92, 246, 0.14);
     --peach: #e88d63;
-    --ok: #10b981;
+    --ok: #22c55e;
     --warn: #f59e0b;
     --err: #ef4444;
-    --surface: var(--vscode-editorWidget-background, rgba(255,255,255,0.04));
-    --border: var(--vscode-panel-border, rgba(255,255,255,0.12));
+    --surface: rgba(255, 255, 255, 0.04);
+    --border: rgba(255, 255, 255, 0.11);
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
     padding: 0;
+    width: 100%;
+    height: 100vh;
     height: 100%;
+    min-height: 0;
     background: var(--vscode-sideBar-background);
     color: var(--vscode-foreground);
     font-family: var(--vscode-font-family);
-    font-size: 12.5px;
+    font-size: 13px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
 
-  /* Scrollable chat canvas */
+  /* Scrollable chat canvas - min-height: 0 fixes flex column scrolling lock */
   .feed {
-    flex: 1;
+    flex: 1 1 0%;
+    min-height: 0;
     overflow-y: auto;
-    padding: 12px 10px 6px;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding: 14px 12px 10px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
+  }
+  .feed::-webkit-scrollbar { width: 6px; }
+  .feed::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+  }
+  .feed::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
   }
 
   .empty-state {
@@ -62,22 +76,29 @@ export function buildSidebarHtml(nonce: string): string {
   }
 
   .msg {
-    padding: 9px 11px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    line-height: 1.48;
-    white-space: pre-wrap;
+    line-height: 1.52;
     word-break: break-word;
   }
   .msg.user {
     align-self: flex-end;
-    max-width: 92%;
-    background: rgba(124, 58, 237, 0.13);
-    border-color: rgba(124, 58, 237, 0.35);
+    max-width: 86%;
+    padding: 9px 15px;
+    border-radius: 18px;
+    border: none;
+    background: rgba(255, 255, 255, 0.09);
+    color: var(--vscode-foreground);
+    white-space: pre-wrap;
   }
   .msg.assistant {
-    background: var(--vscode-editor-background);
+    padding: 2px 2px 4px;
+    border: none;
+    background: transparent;
+  }
+  .msg.assistant.err-msg {
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    background: rgba(239, 68, 68, 0.08);
   }
   .msg-role {
     font-size: 10px;
@@ -88,45 +109,198 @@ export function buildSidebarHtml(nonce: string): string {
     text-transform: uppercase;
   }
 
+  .md-body p { margin: 0 0 8px; }
+  .md-body p:last-child { margin-bottom: 0; }
+  .md-body code.inline-code {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 5px;
+    padding: 1px 5px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+  }
+  .md-body pre.code-block {
+    margin: 7px 0;
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid var(--border);
+    overflow-x: auto;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  /* Agent Execution Timeline (Thought + File/Command Pills + Working Shimmer) */
+  .turn-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .timeline {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .timeline-stem {
+    margin-left: 7px;
+    padding-left: 14px;
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  details.thought-item {
+    font-size: 12px;
+    opacity: 0.72;
+  }
+  details.thought-item summary {
+    list-style: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    user-select: none;
+  }
+  details.thought-item summary::-webkit-details-marker { display: none; }
+  details.thought-item summary:hover { opacity: 1; }
+  details.thought-item .thought-chev {
+    opacity: 0.65;
+    transition: transform 0.15s ease;
+  }
+  details.thought-item[open] .thought-chev { transform: rotate(90deg); }
+  details.thought-item .thought-preview {
+    margin: 5px 0 2px 21px;
+    font-size: 11.5px;
+    opacity: 0.85;
+    white-space: pre-wrap;
+    line-height: 1.45;
+  }
+
+  details.tool-chip {
+    display: inline-block;
+    max-width: 100%;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+  }
+  details.tool-chip.running {
+    border-color: rgba(139, 92, 246, 0.65);
+    background: rgba(139, 92, 246, 0.10);
+    box-shadow: 0 0 12px rgba(139, 92, 246, 0.22);
+  }
+  details.tool-chip summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 5px 10px;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    font-size: 12px;
+    user-select: none;
+    max-width: 100%;
+  }
+  details.tool-chip summary::-webkit-details-marker { display: none; }
+  .chip-icon {
+    opacity: 0.78;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+  .chip-verb {
+    opacity: 0.9;
+    font-weight: 500;
+  }
+  .chip-target {
+    font-weight: 500;
+    color: var(--vscode-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 185px;
+  }
+  .chip-cmd {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    padding: 2px 7px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 190px;
+  }
+  .chip-diff-add {
+    color: #22c55e;
+    font-weight: 600;
+    font-size: 11.5px;
+    font-family: var(--vscode-editor-font-family, monospace);
+  }
+  .chip-diff-del {
+    color: #ef4444;
+    font-weight: 600;
+    font-size: 11.5px;
+    font-family: var(--vscode-editor-font-family, monospace);
+  }
+  .chip-fail {
+    color: var(--err);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  details.tool-chip pre {
+    margin: 0;
+    padding: 6px 10px 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    white-space: pre-wrap;
+    word-break: break-word;
+    opacity: 0.85;
+    font-size: 11px;
+    max-height: 180px;
+    overflow-y: auto;
+    font-family: var(--vscode-editor-font-family, monospace);
+  }
+
+  .working-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0 9px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 12.5px;
+    opacity: 0.78;
+  }
+  .sparkle-spin {
+    display: inline-block;
+    font-size: 13px;
+    animation: pulseSpin 2.4s linear infinite;
+  }
+  @keyframes pulseSpin {
+    0% { opacity: 0.45; transform: rotate(0deg); }
+    50% { opacity: 1; transform: rotate(180deg); }
+    100% { opacity: 0.45; transform: rotate(360deg); }
+  }
+
   .audit-badge {
     font-size: 10px;
     padding: 2px 7px;
     border-radius: 999px;
     display: inline-block;
     margin-top: 7px;
-    font-family: var(--vscode-editor-font-family, monospace);
-  }
-  .audit-ok { background: rgba(16,185,129,0.14); color: var(--ok); }
-  .audit-bad { background: rgba(239,68,68,0.16); color: var(--err); }
-
-  .trace-list { margin-top: 7px; display: flex; flex-direction: column; gap: 4px; }
-  details.trace {
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 4px 7px;
-    background: var(--vscode-sideBar-background);
-    font-size: 11px;
-  }
-  details.trace summary {
-    cursor: pointer;
-    font-family: var(--vscode-editor-font-family, monospace);
-  }
-  details.trace pre {
-    margin: 5px 0 0;
-    white-space: pre-wrap;
     opacity: 0.85;
-    font-size: 11px;
-    max-height: 180px;
-    overflow-y: auto;
+    font-family: var(--vscode-editor-font-family, monospace);
   }
+  .audit-ok { background: rgba(34,197,94,0.12); color: var(--ok); }
+  .audit-bad { background: rgba(239,68,68,0.14); color: var(--err); }
 
   /* Inline Safe-Mode approval prompt */
   .approval {
     margin: 0 10px 6px;
     padding: 9px 10px;
-    border: 1px solid var(--warn);
-    border-radius: 9px;
-    background: rgba(245,158,11,0.09);
+    border: 1px solid rgba(245, 158, 11, 0.6);
+    border-radius: 10px;
+    background: rgba(245, 158, 11, 0.09);
   }
   .approval-actions { display: flex; gap: 6px; margin-top: 7px; }
   .btn-primary {
@@ -150,11 +324,7 @@ export function buildSidebarHtml(nonce: string): string {
   }
 
   .statusline {
-    padding: 2px 12px;
-    font-size: 10.5px;
-    opacity: 0.72;
-    font-family: var(--vscode-editor-font-family, monospace);
-    min-height: 16px;
+    display: none;
   }
 
   /* Sleek 2-row composer matching reference pill-container + floating menus */
@@ -412,20 +582,24 @@ export function buildSidebarHtml(nonce: string): string {
   .btn-send-pill:active { transform: scale(0.96); }
 
   .btn-stop-pill {
+    width: 32px;
     height: 32px;
-    flex: 0 0 auto;
-    border-radius: 999px;
+    flex: 0 0 32px;
+    border-radius: 50%;
     border: none;
-    padding: 0 13px;
-    background: var(--err);
-    color: #ffffff;
-    font-size: 11.5px;
-    font-weight: 600;
+    background: #ffffff;
+    color: #111111;
+    font-size: 11px;
+    line-height: 1;
     cursor: pointer;
     display: none;
     align-items: center;
-    gap: 5px;
+    justify-content: center;
+    box-shadow: 0 2px 10px rgba(255, 255, 255, 0.16);
+    transition: transform 0.1s ease, opacity 0.15s ease;
   }
+  .btn-stop-pill:hover { opacity: 0.9; }
+  .btn-stop-pill:active { transform: scale(0.94); }
 
   /* Settings Overlay Panel */
   .settings-overlay {
@@ -550,7 +724,7 @@ export function buildSidebarHtml(nonce: string): string {
           </button>
         </div>
         <button class="btn-send-pill" id="btnSend" title="Send (Enter)">↑ Send</button>
-        <button class="btn-stop-pill" id="btnStop" title="Stop turn">■ Stop</button>
+        <button class="btn-stop-pill" id="btnStop" title="Stop turn">■</button>
       </div>
     </div>
   </div>
@@ -669,7 +843,8 @@ export function buildSidebarHtml(nonce: string): string {
     custom: "default"
   };
 
-  let activeRunTraces = [];
+  let activeTurn = null;
+  let workingTimer = null;
   let savedKeyMap = {};
   let availableModels = [];
   let currentModel = "gemini-2.5-flash";
@@ -677,15 +852,62 @@ export function buildSidebarHtml(nonce: string): string {
   let modelsError = "";
   let modelsLoading = false;
 
+  const BT = String.fromCharCode(96);
+  const FENCE = BT + BT + BT;
+
   function removeEmptyState() {
     const el = document.getElementById("emptyState");
     if (el) el.remove();
   }
 
-  function appendMessage(role, label, text, extraHtml) {
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  const NL = String.fromCharCode(10);
+  const CR = String.fromCharCode(13);
+
+  function renderInlineMd(text) {
+    let out = escapeHtml(text).split(CR).join("");
+    const inlineCodeRe = new RegExp(BT + "([^" + BT + NL + "]+)" + BT, "g");
+    const boldRe = new RegExp("\\\\*\\\\*([^*" + NL + "]+)\\\\*\\\\*", "g");
+    out = out.replace(inlineCodeRe, "<code class='inline-code'>$1</code>");
+    out = out.replace(boldRe, "<strong>$1</strong>");
+    return out
+      .split(NL + NL)
+      .map((para) => "<p>" + para.split(NL).join("<br/>") + "</p>")
+      .join("");
+  }
+
+  function renderMarkdownLite(raw) {
+    const clean = String(raw ?? "").split(CR).join("");
+    const parts = clean.split(FENCE);
+    let html = "";
+    for (let i = 0; i < parts.length; i++) {
+      if (i % 2 === 0) {
+        if (parts[i]) html += renderInlineMd(parts[i]);
+      } else {
+        const nlIdx = parts[i].indexOf(NL);
+        const code = nlIdx !== -1 && /^[a-zA-Z0-9_+-]{0,20}$/.test(parts[i].slice(0, nlIdx).trim())
+          ? parts[i].slice(nlIdx + 1)
+          : parts[i];
+        const trimmedCode = code.endsWith(NL) ? code.slice(0, -1) : code;
+        html += "<pre class='code-block'><code>" + escapeHtml(trimmedCode) + "</code></pre>";
+      }
+    }
+    return html || renderInlineMd(clean);
+  }
+
+  function scrollToBottomIfNear(force) {
+    if (force || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120) {
+      feed.scrollTop = feed.scrollHeight;
+    }
+  }
+
+  function appendMessage(role, label, text, extraHtml, hostEl) {
     removeEmptyState();
     const div = document.createElement("div");
-    div.className = "msg " + role;
+    div.className = "msg " + role + (label === "Error" ? " err-msg" : "");
     if (label) {
       const head = document.createElement("div");
       head.className = "msg-role";
@@ -693,19 +915,173 @@ export function buildSidebarHtml(nonce: string): string {
       div.appendChild(head);
     }
     const body = document.createElement("div");
-    body.textContent = text;
+    if (role === "assistant" && label !== "Error") {
+      body.className = "md-body";
+      body.innerHTML = renderMarkdownLite(text);
+    } else {
+      body.textContent = text;
+    }
     div.appendChild(body);
     if (extraHtml) {
       const wrap = document.createElement("div");
       wrap.innerHTML = extraHtml;
       div.appendChild(wrap);
     }
-    feed.appendChild(div);
-    feed.scrollTop = feed.scrollHeight;
+    (hostEl || feed).appendChild(div);
+    scrollToBottomIfNear(role === "user");
   }
 
-  function escapeHtml(s) {
-    return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  function stopWorkingTimer() {
+    if (workingTimer) {
+      clearInterval(workingTimer);
+      workingTimer = null;
+    }
+    if (activeTurn && activeTurn.workingRow && activeTurn.workingRow.parentNode) {
+      activeTurn.workingRow.remove();
+    }
+  }
+
+  function startActiveTurn() {
+    removeEmptyState();
+    stopWorkingTimer();
+    const root = document.createElement("div");
+    root.className = "turn-block";
+    const timeline = document.createElement("div");
+    timeline.className = "timeline";
+    const workingRow = document.createElement("div");
+    workingRow.className = "working-row";
+    workingRow.innerHTML = "<span class='sparkle-spin'>✦</span><span class='working-label'>Working for 0s</span>";
+    const workingLabel = workingRow.querySelector(".working-label");
+    root.appendChild(timeline);
+    root.appendChild(workingRow);
+    feed.appendChild(root);
+
+    const startedAt = Date.now();
+    activeTurn = {
+      root,
+      timeline,
+      workingRow,
+      workingLabel,
+      startedAt,
+      currentStem: null,
+      thoughts: [],
+      chips: new Map()
+    };
+    workingTimer = setInterval(() => {
+      if (!activeTurn || !activeTurn.workingLabel) return;
+      const secs = Math.floor((Date.now() - activeTurn.startedAt) / 1000);
+      activeTurn.workingLabel.textContent = "Working for " + secs + "s";
+    }, 500);
+    scrollToBottomIfNear(true);
+  }
+
+  function formatToolMeta(toolName, args, diffStats, running) {
+    const a = args || {};
+    const targetRaw = String(a.path || a.query || a.url || ".");
+    const shortTarget = targetRaw.split(/[/\\\\]/).pop() || targetRaw;
+    if (toolName === "write_file") {
+      return { icon: running ? "✦" : "✎", verb: running ? "Writing file" : "Wrote file", target: shortTarget, isCmd: false, diffStats };
+    }
+    if (toolName === "edit_file") {
+      return { icon: running ? "✦" : "✎", verb: running ? "Editing file" : "Edited file", target: shortTarget, isCmd: false, diffStats };
+    }
+    if (toolName === "read_file") {
+      return { icon: "📄", verb: running ? "Reading file" : "Read file", target: shortTarget, isCmd: false };
+    }
+    if (toolName === "list_dir") {
+      return { icon: "📁", verb: running ? "Listing dir" : "Listed dir", target: targetRaw || ".", isCmd: false };
+    }
+    if (toolName === "run_command") {
+      return { icon: ">_", verb: running ? "Running command" : "Ran command", target: String(a.command || ""), isCmd: true };
+    }
+    if (toolName === "web_search") {
+      return { icon: "🌐", verb: running ? "Searching web" : "Searched web", target: String(a.query || ""), isCmd: false };
+    }
+    if (toolName === "web_scrape") {
+      return { icon: "🌐", verb: running ? "Scraping URL" : "Scraped URL", target: String(a.url || ""), isCmd: false };
+    }
+    return { icon: "⚙", verb: toolName, target: shortTarget, isCmd: false };
+  }
+
+  function buildChipSummaryHtml(meta, trace) {
+    let html = "<span class='chip-icon'>" + escapeHtml(meta.icon) + "</span>" +
+      "<span class='chip-verb'>" + escapeHtml(meta.verb) + "</span>";
+    if (meta.target) {
+      html += meta.isCmd
+        ? "<span class='chip-cmd' title='" + escapeHtml(meta.target) + "'>" + escapeHtml(meta.target) + "</span>"
+        : "<span class='chip-target' title='" + escapeHtml(meta.target) + "'>" + escapeHtml(meta.target) + "</span>";
+    }
+    if (meta.diffStats) {
+      if (meta.diffStats.added > 0) html += "<span class='chip-diff-add'>+" + meta.diffStats.added + "</span>";
+      if (meta.diffStats.removed > 0) html += "<span class='chip-diff-del'>-" + meta.diffStats.removed + "</span>";
+    }
+    if (trace && !trace.success) {
+      html += "<span class='chip-fail'>failed</span>";
+    }
+    return html;
+  }
+
+  function handleTimelineEvent(ev) {
+    if (!activeTurn) startActiveTurn();
+    if (ev.kind === "thought") {
+      const det = document.createElement("details");
+      det.className = "thought-item";
+      const sum = document.createElement("summary");
+      sum.innerHTML =
+        "<span>💡</span><span class='thought-label'>Thought (step " + ev.step + ") (" + ev.durationSec + "s)</span>" +
+        "<span class='thought-chev'>›</span>";
+      det.appendChild(sum);
+      if (ev.preview) {
+        const prev = document.createElement("div");
+        prev.className = "thought-preview";
+        prev.textContent = ev.preview;
+        det.appendChild(prev);
+      }
+      activeTurn.timeline.appendChild(det);
+      activeTurn.thoughts.push({ el: det, step: ev.step, secs: ev.durationSec });
+      if (activeTurn.thoughts.length > 1) {
+        const total = activeTurn.thoughts.length;
+        activeTurn.thoughts.forEach((t, idx) => {
+          const lbl = t.el.querySelector(".thought-label");
+          if (lbl) lbl.textContent = "Thought (step " + (idx + 1) + " of " + total + ") (" + t.secs + "s)";
+        });
+      }
+      const stem = document.createElement("div");
+      stem.className = "timeline-stem";
+      activeTurn.timeline.appendChild(stem);
+      activeTurn.currentStem = stem;
+      scrollToBottomIfNear(false);
+    } else if (ev.kind === "tool_start") {
+      const parent = activeTurn.currentStem || activeTurn.timeline;
+      const chip = document.createElement("details");
+      chip.className = "tool-chip running";
+      const sum = document.createElement("summary");
+      const meta = formatToolMeta(ev.toolName, ev.args, ev.diffStats, true);
+      sum.innerHTML = buildChipSummaryHtml(meta, null);
+      chip.appendChild(sum);
+      parent.appendChild(chip);
+      activeTurn.chips.set(ev.id, chip);
+      scrollToBottomIfNear(false);
+    } else if (ev.kind === "tool_done") {
+      let chip = activeTurn.chips.get(ev.id);
+      if (!chip) {
+        const parent = activeTurn.currentStem || activeTurn.timeline;
+        chip = document.createElement("details");
+        chip.appendChild(document.createElement("summary"));
+        parent.appendChild(chip);
+      }
+      chip.className = "tool-chip";
+      const sum = chip.querySelector("summary");
+      const meta = formatToolMeta(ev.trace.toolName, ev.trace.args, ev.diffStats, false);
+      sum.innerHTML = buildChipSummaryHtml(meta, ev.trace);
+      let pre = chip.querySelector("pre");
+      if (!pre) {
+        pre = document.createElement("pre");
+        chip.appendChild(pre);
+      }
+      pre.textContent = JSON.stringify(ev.trace.args, null, 2) + "\\n\\n" + (ev.trace.outputPreview || "");
+      scrollToBottomIfNear(false);
+    }
   }
 
   function autoResize() {
@@ -720,8 +1096,8 @@ export function buildSidebarHtml(nonce: string): string {
     if (!text) return;
     plusMenu.classList.remove("open");
     modelMenu.classList.remove("open");
-    activeRunTraces = [];
     appendMessage("user", "", text);
+    startActiveTurn();
     promptInput.value = "";
     autoResize();
     btnSend.style.display = "none";
@@ -985,11 +1361,14 @@ export function buildSidebarHtml(nonce: string): string {
       savedKeyMap = msg.savedKeys || {};
       updateKeyStatusLabel(cfgProvider.value);
     } else if (msg.type === "resetFeed") {
+      stopWorkingTimer();
+      activeTurn = null;
       resetChatFeed();
+    } else if (msg.type === "timeline") {
+      handleTimelineEvent(msg.event);
     } else if (msg.type === "status") {
       statusline.textContent = msg.text;
     } else if (msg.type === "toolTrace") {
-      activeRunTraces.push(msg.trace);
       statusline.textContent = msg.trace.toolName + (msg.trace.success ? " · ok" : " · failed");
     } else if (msg.type === "approvalRequest") {
       const box = document.createElement("div");
@@ -1015,26 +1394,26 @@ export function buildSidebarHtml(nonce: string): string {
       btnSend.style.display = "inline-flex";
       btnStop.style.display = "none";
       statusline.textContent = "";
+      stopWorkingTimer();
 
-      let tracesHtml = "";
-      if (activeRunTraces.length > 0) {
-        tracesHtml += "<div class='trace-list'>" + activeRunTraces.map((t) =>
-          "<details class='trace'><summary>" + (t.success ? "✓ " : "✖ ") + escapeHtml(t.toolName) +
-          "</summary><pre>" + escapeHtml(JSON.stringify(t.args, null, 2)) + "\\n\\n" + escapeHtml(t.outputPreview) + "</pre></details>"
-        ).join("") + "</div>";
-      }
+      let badgeHtml = "";
       if (msg.grounding) {
         const pct = Math.round(msg.grounding.score * 100);
         const cls = msg.grounding.isGrounded ? "audit-ok" : "audit-bad";
-        tracesHtml += "<span class='audit-badge " + cls + "'>" +
+        badgeHtml = "<span class='audit-badge " + cls + "'>" +
           (msg.grounding.isGrounded ? "Grounded " : "Drift ") + pct + "%</span>";
       }
-      appendMessage("assistant", "", msg.answer, tracesHtml);
+      const host = activeTurn ? activeTurn.root : feed;
+      appendMessage("assistant", "", msg.answer, badgeHtml, host);
+      activeTurn = null;
     } else if (msg.type === "error") {
       btnSend.style.display = "inline-flex";
       btnStop.style.display = "none";
       statusline.textContent = "";
-      appendMessage("assistant", "Error", msg.text);
+      stopWorkingTimer();
+      const host = activeTurn ? activeTurn.root : feed;
+      appendMessage("assistant", "Error", msg.text, "", host);
+      activeTurn = null;
     } else if (msg.type === "insertText") {
       promptInput.value = (promptInput.value ? promptInput.value + "\\n\\n" : "") + msg.text;
       autoResize();
