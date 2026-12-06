@@ -344,7 +344,7 @@ test("inferModelContextLimit, 80% compaction threshold, and automatic message co
 test("v0.2.0: inline SVG icons replace emojis cleanly and maxSteps defaults to 60", () => {
   assert.equal(new AgentCircuitBreaker().maxSteps, 60);
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "0.4.0");
+  assert.equal(pkg.version, "0.4.1");
   assert.equal(pkg.contributes.configuration.properties["frontierAgent.maxSteps"].default, 60);
 
   const html = buildSidebarHtml("test-nonce-020");
@@ -798,4 +798,62 @@ test("v0.4.0: WorkspaceSandbox runCommand supports subdir cwd cleanly and AgentC
       assert.equal(stuck.allowed, i < 2);
     }
   });
+});
+
+test("v0.4.1: ModelClient Gemini captures thoughtSignature, echoes it back, and coalesces parallel functionResponse parts", async () => {
+  const client = new ModelClient();
+  const seenBodies: Array<Record<string, unknown>> = [];
+  const origFetch = globalThis.fetch;
+  let callNum = 0;
+  globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+    callNum += 1;
+    if (init?.body) seenBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+    if (callNum === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{
+            content: {
+              parts: [
+                { functionCall: { name: "list_dir", args: { path: "." } }, thoughtSignature: "gem4_sig_xyz" },
+                { functionCall: { name: "read_file", args: { path: "index.ts" } } },
+              ],
+            },
+          }],
+        }),
+      } as unknown as Response;
+    }
+    return {
+      ok: true,
+      json: async () => ({ candidates: [{ content: { parts: [{ text: "All done" }] } }] }),
+    } as unknown as Response;
+  }) as typeof fetch;
+
+  try {
+    const first = await client.chat(
+      { provider: "gemini", model: "gemini-4-hydrogen", apiKey: "dummy-key" },
+      [{ role: "user", content: "inspect" }],
+      [],
+    );
+    assert.equal(first.toolCalls.length, 2);
+    assert.equal(first.toolCalls[0].thoughtSignature, "gem4_sig_xyz");
+
+    const second = await client.chat(
+      { provider: "gemini", model: "gemini-4-hydrogen", apiKey: "dummy-key" },
+      [
+        { role: "user", content: "inspect" },
+        { role: "assistant", content: "", toolCalls: first.toolCalls },
+        { role: "tool", toolCallId: first.toolCalls[0].id, toolName: "list_dir", content: "[]" },
+        { role: "tool", toolCallId: first.toolCalls[1].id, toolName: "read_file", content: "ok" },
+      ],
+      [],
+    );
+    assert.equal(second.text, "All done");
+    const contents = seenBodies[1].contents as Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+    assert.equal(contents[1].parts[0].thoughtSignature, "gem4_sig_xyz");
+    assert.equal(contents[2].role, "user");
+    assert.equal(contents[2].parts.length, 2);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

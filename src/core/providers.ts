@@ -35,6 +35,7 @@ export interface ToolCallRequest {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  thoughtSignature?: string;
 }
 
 export interface ChatImage {
@@ -326,29 +327,43 @@ export class ModelClient {
       throw new Error("Missing Gemini API key. Run 'FrontierAgent: Configure Model Provider & API Key'.");
     }
     const systemMsg = messages.find((m) => m.role === "system")?.content;
-    const contents = messages
-      .filter((m) => m.role !== "system")
-      .map((m) => {
-        if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
-          const parts: unknown[] = [];
-          if (m.content) parts.push({ text: m.content });
-          for (const tc of m.toolCalls) {
-            parts.push({ functionCall: { name: tc.name, args: tc.args } });
+    const contents: Array<{ role: string; parts: unknown[] }> = [];
+    const gemLower = model.toLowerCase();
+    const requiresSig = /gemini-3|gemini-4|2\.5|thinking/.test(gemLower);
+
+    for (const m of messages) {
+      if (m.role === "system") continue;
+      if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+        const parts: unknown[] = [];
+        if (m.content) parts.push({ text: m.content });
+        m.toolCalls.forEach((tc, tcIdx) => {
+          const fcPart: Record<string, unknown> = { functionCall: { name: tc.name, args: tc.args } };
+          if (tc.thoughtSignature) {
+            fcPart.thoughtSignature = tc.thoughtSignature;
+          } else if (tcIdx === 0 && requiresSig) {
+            fcPart.thoughtSignature = "skip_thought_signature_validator";
           }
-          return { role: "model", parts };
+          parts.push(fcPart);
+        });
+        contents.push({ role: "model", parts });
+        continue;
+      }
+      if (m.role === "tool") {
+        const fnRespPart = { functionResponse: { name: m.toolName ?? "tool", response: { result: m.content } } };
+        const prev = contents[contents.length - 1];
+        if (prev && prev.role === "user" && prev.parts.length > 0 && "functionResponse" in (prev.parts[0] as Record<string, unknown>)) {
+          prev.parts.push(fnRespPart);
+        } else {
+          contents.push({ role: "user", parts: [fnRespPart] });
         }
-        if (m.role === "tool") {
-          return {
-            role: "user",
-            parts: [{ functionResponse: { name: m.toolName ?? "tool", response: { result: m.content } } }],
-          };
-        }
-        const parts: unknown[] = [{ text: m.content }];
-        for (const img of m.images ?? []) {
-          parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
-        }
-        return { role: m.role === "assistant" ? "model" : "user", parts };
-      });
+        continue;
+      }
+      const parts: unknown[] = [{ text: m.content }];
+      for (const img of m.images ?? []) {
+        parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
+      }
+      contents.push({ role: m.role === "assistant" ? "model" : "user", parts });
+    }
 
     const endpoint = `${baseUrl.replace(/\/+$/, "")}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const body: Record<string, unknown> = {
@@ -370,7 +385,12 @@ export class ModelClient {
       usageMetadata?: { promptTokenCount?: number };
       candidates?: Array<{
         content?: {
-          parts?: Array<{ text?: string; functionCall?: { name?: string; args?: Record<string, unknown> } }>;
+          parts?: Array<{
+            text?: string;
+            thoughtSignature?: string;
+            thought_signature?: string;
+            functionCall?: { name?: string; args?: Record<string, unknown> };
+          }>;
         };
       }>;
     };
@@ -380,7 +400,13 @@ export class ModelClient {
     parts.forEach((p, idx) => {
       if (p.text) textParts.push(p.text);
       if (p.functionCall?.name) {
-        calls.push({ id: `gem_${idx}`, name: p.functionCall.name, args: p.functionCall.args ?? {} });
+        const sig = p.thoughtSignature ?? p.thought_signature;
+        calls.push({
+          id: `gem_${idx}`,
+          name: p.functionCall.name,
+          args: p.functionCall.args ?? {},
+          ...(sig ? { thoughtSignature: sig } : {}),
+        });
       }
     });
     return { text: textParts.join("\n"), toolCalls: calls, promptTokens: data.usageMetadata?.promptTokenCount };
