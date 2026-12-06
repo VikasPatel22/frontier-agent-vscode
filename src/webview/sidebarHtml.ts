@@ -266,10 +266,6 @@ export function buildSidebarHtml(nonce: string): string {
   details.tool-chip:hover {
     background: rgba(255, 255, 255, 0.035);
   }
-  details.tool-chip.running .chip-verb,
-  details.tool-chip.running .chip-target {
-    color: var(--vscode-foreground);
-  }
   details.tool-chip summary {
     list-style: none;
     cursor: pointer;
@@ -354,21 +350,67 @@ export function buildSidebarHtml(nonce: string): string {
   .working-row {
     display: flex;
     align-items: center;
-    gap: 7px;
-    padding: 4px 2px 6px;
+    gap: 8px;
+    padding: 5px 2px 7px;
     font-size: 12px;
     color: var(--muted);
   }
-  .sparkle-spin {
+  .thinking-dots {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    animation: pulseSpin 2.4s linear infinite;
+    gap: 3.5px;
+    flex-shrink: 0;
   }
-  @keyframes pulseSpin {
-    0% { opacity: 0.45; transform: rotate(0deg); }
-    50% { opacity: 1; transform: rotate(180deg); }
-    100% { opacity: 0.45; transform: rotate(360deg); }
+  .thinking-dots span {
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: var(--accent-bright);
+    opacity: 0.35;
+    animation: dotWave 1.3s ease-in-out infinite;
+  }
+  .thinking-dots span:nth-child(2) { animation-delay: 0.18s; }
+  .thinking-dots span:nth-child(3) { animation-delay: 0.36s; }
+  @keyframes dotWave {
+    0%, 80%, 100% { opacity: 0.3; transform: scale(0.75); }
+    40% { opacity: 1; transform: scale(1.18); }
+  }
+  .pulse-orb {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-bright);
+    display: inline-block;
+    flex-shrink: 0;
+    box-shadow: 0 0 0 0 rgba(29, 155, 240, 0.55);
+    animation: orbPulse 1.6s ease-out infinite;
+  }
+  @keyframes orbPulse {
+    0% { box-shadow: 0 0 0 0 rgba(29, 155, 240, 0.55); opacity: 0.9; }
+    70% { box-shadow: 0 0 0 5px rgba(29, 155, 240, 0); opacity: 1; }
+    100% { box-shadow: 0 0 0 0 rgba(29, 155, 240, 0); opacity: 0.9; }
+  }
+  @keyframes shimmerSweep {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  .shimmer-text,
+  details.tool-chip.running .chip-verb,
+  details.tool-chip.running .chip-target,
+  details.tool-chip.running .chip-cmd {
+    background: linear-gradient(
+      90deg,
+      var(--muted) 0%,
+      var(--muted) 36%,
+      var(--vscode-foreground, #ffffff) 50%,
+      var(--muted) 64%,
+      var(--muted) 100%
+    );
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: shimmerSweep 1.85s linear infinite;
   }
 
   /* Inline SVG icon system */
@@ -389,7 +431,6 @@ export function buildSidebarHtml(nonce: string): string {
     fill: currentColor;
     stroke: none;
   }
-  .icon.sparkle { animation: pulseSpin 2.4s linear infinite; }
 
   .audit-badge {
     font-size: 10px;
@@ -1322,7 +1363,7 @@ export function buildSidebarHtml(nonce: string): string {
     timeline.className = "timeline";
     const workingRow = document.createElement("div");
     workingRow.className = "working-row";
-    workingRow.innerHTML = ICONS.sparkle + "<span class='working-label'>Thinking · 0s</span>";
+    workingRow.innerHTML = ICONS.dots + "<span class='working-label shimmer-text'>Thinking · 0s</span>";
     const workingLabel = workingRow.querySelector(".working-label");
     root.appendChild(timeline);
     root.appendChild(workingRow);
@@ -1352,7 +1393,8 @@ export function buildSidebarHtml(nonce: string): string {
   }
 
   const ICONS = {
-    sparkle: svgIco("<path d='m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z'/>", "sparkle-spin"),
+    dots: "<span class='thinking-dots' aria-hidden='true'><span></span><span></span><span></span></span>",
+    orb: "<span class='pulse-orb' aria-hidden='true'></span>",
     edit: svgIco("<path d='M12 20h9'/><path d='M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'/>"),
     file: svgIco("<path d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z'/><path d='M14 2v6h6'/><path d='M8 13h8'/><path d='M8 17h5'/>"),
     folder: svgIco("<path d='m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z'/><path d='m22 12.5-9.17 4.16a2 2 0 0 1-1.66 0L2 12.5'/><path d='m22 17.5-9.17 4.16a2 2 0 0 1-1.66 0L2 17.5'/>"),
@@ -1372,10 +1414,10 @@ export function buildSidebarHtml(nonce: string): string {
     const targetRaw = String(a.path || a.query || a.url || ".");
     const shortTarget = targetRaw.split(/[/\\\\]/).pop() || targetRaw;
     if (toolName === "write_file") {
-      return { iconHtml: running ? ICONS.sparkle : ICONS.edit, verb: running ? "Writing" : "Wrote", target: shortTarget, isCmd: false, diffStats };
+      return { iconHtml: running ? ICONS.orb : ICONS.edit, verb: running ? "Writing" : "Wrote", target: shortTarget, isCmd: false, diffStats };
     }
     if (toolName === "edit_file") {
-      return { iconHtml: running ? ICONS.sparkle : ICONS.edit, verb: running ? "Editing" : "Edited", target: shortTarget, isCmd: false, diffStats };
+      return { iconHtml: running ? ICONS.orb : ICONS.edit, verb: running ? "Editing" : "Edited", target: shortTarget, isCmd: false, diffStats };
     }
     if (toolName === "read_file") {
       return { iconHtml: ICONS.file, verb: running ? "Reading" : "Read", target: shortTarget, isCmd: false };
@@ -1523,8 +1565,7 @@ export function buildSidebarHtml(nonce: string): string {
           iconSpan.style.color = "#22c55e";
           iconSpan.innerHTML = ICONS.check;
         } else if (t.status === "in_progress") {
-          iconSpan.style.color = "#1d9bf0";
-          iconSpan.innerHTML = ICONS.sparkle;
+          iconSpan.innerHTML = ICONS.orb;
         } else {
           iconSpan.style.opacity = "0.45";
           iconSpan.innerHTML = ICONS.circle;
@@ -1532,7 +1573,10 @@ export function buildSidebarHtml(nonce: string): string {
         const lbl = document.createElement("span");
         lbl.textContent = String(t.title || "");
         if (t.status === "completed") lbl.style.opacity = "0.68";
-        else if (t.status === "in_progress") lbl.style.fontWeight = "600";
+        else if (t.status === "in_progress") {
+          lbl.style.fontWeight = "600";
+          lbl.className = "shimmer-text";
+        }
         row.appendChild(iconSpan);
         row.appendChild(lbl);
         box.appendChild(row);
