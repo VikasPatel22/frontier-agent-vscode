@@ -168,6 +168,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           await vscode.window.showTextDocument(doc);
           break;
         }
+        case "openFile": {
+          await this.openWorkspaceFile(String(msg.path ?? ""), true);
+          break;
+        }
         case "approvalResponse": {
           const resolve = this.pendingApprovals.get(String(msg.id));
           if (resolve) {
@@ -526,10 +530,52 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     return lines.join("\n");
   }
 
+  private async openWorkspaceFile(rawPath: string, focusEditor = true): Promise<void> {
+    const trimmed = rawPath.trim();
+    if (!trimmed) return;
+    const lineMatch = /^(.*?)(?::(\d+)(?::(\d+))?)?$/.exec(trimmed);
+    const filePart = (lineMatch?.[1] ?? trimmed).trim();
+    const lineNum = lineMatch?.[2] ? Math.max(1, Number(lineMatch[2])) : undefined;
+
+    let targetUri: vscode.Uri | undefined;
+    try {
+      const candidate = this.engine.workspace.resolveSafe(filePart);
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        targetUri = vscode.Uri.file(candidate);
+      }
+    } catch {
+      // Fall back to workspace search below
+    }
+
+    if (!targetUri) {
+      const base = path.basename(filePart);
+      if (base && !base.includes("*") && !base.includes("?")) {
+        const matches = await vscode.workspace.findFiles(`**/${base}`, "**/node_modules/**", 3);
+        if (matches.length > 0) {
+          targetUri = matches[0];
+        }
+      }
+    }
+
+    if (!targetUri) return;
+    const doc = await vscode.workspace.openTextDocument(targetUri);
+    const editor = await vscode.window.showTextDocument(doc, {
+      preview: false,
+      preserveFocus: !focusEditor,
+    });
+    if (lineNum) {
+      const lineIdx = Math.min(lineNum - 1, Math.max(0, doc.lineCount - 1));
+      const pos = new vscode.Position(lineIdx, 0);
+      editor.selection = new vscode.Selection(pos, pos);
+      editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    }
+  }
+
   private async getPostEditDiagnostics(rawPath: string): Promise<string> {
     const absPath = this.engine.workspace.resolveSafe(rawPath);
     const uri = vscode.Uri.file(absPath);
-    await vscode.workspace.openTextDocument(uri);
+    const doc = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true });
     await new Promise((resolve) => setTimeout(resolve, 350));
     const diags = vscode.languages
       .getDiagnostics(uri)

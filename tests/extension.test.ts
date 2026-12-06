@@ -951,4 +951,6 @@ test("v0.4.4: Webview bounds large approval previews with sticky actions and inc
   assert.ok(html.includes("msg-media-grid"));
   assert.ok(html.includes("pendingImagesStrip"));
   assert.ok(html.includes("imgLightbox"));
+  assert.ok(html.includes("data-open-path"));
+  assert.ok(html.includes("isLikelyFilePath"));
 });

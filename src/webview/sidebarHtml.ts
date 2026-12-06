@@ -271,6 +271,16 @@ export function buildSidebarHtml(nonce: string): string {
     font-family: var(--vscode-editor-font-family, monospace);
     font-size: 12px;
   }
+  .file-link {
+    cursor: pointer;
+  }
+  .file-link:hover,
+  .md-body code.inline-code.file-link:hover {
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 255, 255, 0.55);
+    color: var(--vscode-foreground, #ffffff);
+    border-color: rgba(255, 255, 255, 0.24);
+  }
   .md-body pre.code-block {
     margin: 7px 0;
     padding: 9px 11px;
@@ -1355,11 +1365,22 @@ export function buildSidebarHtml(nonce: string): string {
   const NL = String.fromCharCode(10);
   const CR = String.fromCharCode(13);
 
+  function isLikelyFilePath(token) {
+    const t = String(token || "").trim();
+    if (!t || t.length > 220 || /\\s/.test(t) || t.includes("://")) return false;
+    return /^(?:[a-zA-Z]:[\\\\/]|\\/|\\.\\.?[\\\\/])?[^<>:"|?*]+\\.[a-zA-Z0-9]{1,10}(?::\\d+(?::\\d+)?)?$/.test(t);
+  }
+
   function renderInlineMd(text) {
     let out = escapeHtml(text).split(CR).join("");
     const inlineCodeRe = new RegExp(BT + "([^" + BT + NL + "]+)" + BT, "g");
     const boldRe = new RegExp("\\\\*\\\\*([^*" + NL + "]+)\\\\*\\\\*", "g");
-    out = out.replace(inlineCodeRe, "<code class='inline-code'>$1</code>");
+    out = out.replace(inlineCodeRe, (_m, inner) => {
+      if (isLikelyFilePath(inner)) {
+        return "<code class='inline-code file-link' data-open-path='" + inner + "' title='Open in VS Code editor'>" + inner + "</code>";
+      }
+      return "<code class='inline-code'>" + inner + "</code>";
+    });
     out = out.replace(boldRe, "<strong>$1</strong>");
     return out
       .split(NL + NL)
@@ -1400,6 +1421,15 @@ export function buildSidebarHtml(nonce: string): string {
   }
 
   feed.addEventListener("scroll", updateScrollBottomBtn);
+  feed.addEventListener("click", (e) => {
+    const linkEl = e.target && e.target.closest ? e.target.closest("[data-open-path]") : null;
+    if (!linkEl) return;
+    const targetPath = linkEl.getAttribute("data-open-path");
+    if (!targetPath) return;
+    e.preventDefault();
+    e.stopPropagation();
+    vscode.postMessage({ type: "openFile", path: targetPath });
+  });
   btnScrollBottom.addEventListener("click", () => {
     feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
   });
@@ -1593,13 +1623,13 @@ export function buildSidebarHtml(nonce: string): string {
     const targetRaw = String(a.path || a.query || a.url || ".");
     const shortTarget = targetRaw.split(/[/\\\\]/).pop() || targetRaw;
     if (toolName === "write_file") {
-      return { iconHtml: running ? ICONS.orb : ICONS.edit, verb: running ? "Writing" : "Wrote", target: shortTarget, isCmd: false, diffStats };
+      return { iconHtml: running ? ICONS.orb : ICONS.edit, verb: running ? "Writing" : "Wrote", target: shortTarget, filePath: targetRaw, isCmd: false, diffStats };
     }
     if (toolName === "edit_file") {
-      return { iconHtml: running ? ICONS.orb : ICONS.edit, verb: running ? "Editing" : "Edited", target: shortTarget, isCmd: false, diffStats };
+      return { iconHtml: running ? ICONS.orb : ICONS.edit, verb: running ? "Editing" : "Edited", target: shortTarget, filePath: targetRaw, isCmd: false, diffStats };
     }
     if (toolName === "read_file") {
-      return { iconHtml: ICONS.file, verb: running ? "Reading" : "Read", target: shortTarget, isCmd: false };
+      return { iconHtml: ICONS.file, verb: running ? "Reading" : "Read", target: shortTarget, filePath: targetRaw, isCmd: false };
     }
     if (toolName === "list_dir") {
       return { iconHtml: ICONS.folder, verb: running ? "Listing" : "Listed", target: targetRaw || ".", isCmd: false };
@@ -1635,9 +1665,13 @@ export function buildSidebarHtml(nonce: string): string {
     let html = "<span class='chip-icon'>" + meta.iconHtml + "</span>" +
       "<span class='chip-verb'>" + escapeHtml(meta.verb) + "</span>";
     if (meta.target) {
-      html += meta.isCmd
-        ? "<span class='chip-cmd' title='" + escapeHtml(meta.target) + "'>" + escapeHtml(meta.target) + "</span>"
-        : "<span class='chip-target' title='" + escapeHtml(meta.target) + "'>" + escapeHtml(meta.target) + "</span>";
+      if (meta.isCmd) {
+        html += "<span class='chip-cmd' title='" + escapeHtml(meta.target) + "'>" + escapeHtml(meta.target) + "</span>";
+      } else if (meta.filePath) {
+        html += "<span class='chip-target file-link' data-open-path='" + escapeHtml(meta.filePath) + "' title='Open " + escapeHtml(meta.filePath) + " in editor'>" + escapeHtml(meta.target) + "</span>";
+      } else {
+        html += "<span class='chip-target' title='" + escapeHtml(meta.target) + "'>" + escapeHtml(meta.target) + "</span>";
+      }
     }
     if (meta.diffStats) {
       if (meta.diffStats.added > 0) html += "<span class='chip-diff-add'>+" + meta.diffStats.added + "</span>";
