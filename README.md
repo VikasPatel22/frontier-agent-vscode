@@ -39,7 +39,7 @@ Built on the complete Frontier Agent architecture — **all core engines are bun
 ## Install & Download Sources
 
 - **Visual Studio Marketplace**: Search **FrontierAgent Cockpit** (`VikasPatel22.frontieragent-cockpit`), or run `code --install-extension VikasPatel22.frontieragent-cockpit`.
-- **Prebuilt `.vsix` Release Asset**: Download `frontieragent-cockpit-0.4.2.vsix` from [GitHub Releases](https://github.com/VikasPatel22/frontier-agent-vscode/releases/latest) and run `code --install-extension frontieragent-cockpit-0.4.2.vsix --force`.
+- **Prebuilt `.vsix` Release Asset**: Download `frontieragent-cockpit-0.4.3.vsix` from [GitHub Releases](https://github.com/VikasPatel22/frontier-agent-vscode/releases/latest) and run `code --install-extension frontieragent-cockpit-0.4.3.vsix --force`.
 
 ## Local Development & Packaging
 
@@ -48,10 +48,10 @@ npm install
 npm test
 npm run compile
 npx @vscode/vsce package --no-dependencies
-code --install-extension ./frontieragent-cockpit-0.4.2.vsix --force
+code --install-extension ./frontieragent-cockpit-0.4.3.vsix --force
 ```
 
-Then install the generated `frontieragent-cockpit-0.4.2.vsix` directly in VS Code via **Extensions → Install from VSIX...**.
+Then install the generated `frontieragent-cockpit-0.4.3.vsix` directly in VS Code via **Extensions → Install from VSIX...**.
 
 ---
 

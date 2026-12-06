@@ -344,7 +344,7 @@ test("inferModelContextLimit, 80% compaction threshold, and automatic message co
 test("v0.2.0: inline SVG icons replace emojis cleanly and maxSteps defaults to 60", () => {
   assert.equal(new AgentCircuitBreaker().maxSteps, 60);
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "0.4.2");
+  assert.equal(pkg.version, "0.4.3");
   assert.equal(pkg.contributes.configuration.properties["frontierAgent.maxSteps"].default, 60);
 
   const html = buildSidebarHtml("test-nonce-020");
@@ -870,5 +870,58 @@ test("v0.4.2: WorkspaceSandbox startBackground, getTaskStatus, and killTask term
     assert.equal(sb.getTaskStatus(bg.taskId)?.status, "killed");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("v0.4.3: ModelClient custom OpenAI-compat endpoint captures & echoes extra_content.google.thought_signature", async () => {
+  const client = new ModelClient();
+  const seenBodies: Array<Record<string, unknown>> = [];
+  const origFetch = globalThis.fetch;
+  let turn = 0;
+  globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+    turn += 1;
+    if (init?.body) seenBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+    if (turn === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{
+            message: {
+              content: "",
+              tool_calls: [{
+                id: "call_gw_1",
+                type: "function",
+                function: { name: "ask_user", arguments: '{"question":"Pick"}' },
+                extra_content: { google: { thought_signature: "sig_oai_gem_888" } },
+              }],
+            },
+          }],
+        }),
+      } as unknown as Response;
+    }
+    return { ok: true, json: async () => ({ choices: [{ message: { content: "OK" } }] }) } as unknown as Response;
+  }) as typeof fetch;
+
+  try {
+    const r1 = await client.chat(
+      { provider: "custom", model: "gemini-4-hydrogen", apiKey: "gw", apiBase: "https://apifrontiergateway.example.workers.dev/v1" },
+      [{ role: "user", content: "hi" }],
+      [],
+    );
+    assert.equal(r1.toolCalls[0].thoughtSignature, "sig_oai_gem_888");
+    const r2 = await client.chat(
+      { provider: "custom", model: "gemini-4-hydrogen", apiKey: "gw", apiBase: "https://apifrontiergateway.example.workers.dev/v1" },
+      [
+        { role: "user", content: "hi" },
+        { role: "assistant", content: "", toolCalls: r1.toolCalls },
+        { role: "tool", toolCallId: "call_gw_1", toolName: "ask_user", content: "Yes" },
+      ],
+      [],
+    );
+    assert.equal(r2.text, "OK");
+    const sentMsgs = seenBodies[1].messages as Array<{ tool_calls?: Array<{ extra_content?: { google?: { thought_signature?: string } } }> }>;
+    assert.equal(sentMsgs[1].tool_calls?.[0].extra_content?.google?.thought_signature, "sig_oai_gem_888");
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });

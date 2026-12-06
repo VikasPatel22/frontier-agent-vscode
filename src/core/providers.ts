@@ -246,16 +246,25 @@ export class ModelClient {
       throw new Error("Missing API key. Run 'FrontierAgent: Configure Model Provider & API Key'.");
     }
 
+    const isGemRoute = /gemini-2\.5|gemini-3|gemini-4|gemini-5|gemini\/|thinking/i.test(model);
     const mappedMessages = messages.map((m) => {
       if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
         return {
           role: "assistant",
           content: m.content || null,
-          tool_calls: m.toolCalls.map((tc) => ({
-            id: tc.id,
-            type: "function",
-            function: { name: tc.name, arguments: JSON.stringify(tc.args) },
-          })),
+          tool_calls: m.toolCalls.map((tc, tcIdx) => {
+            const tcPayload: Record<string, unknown> = {
+              id: tc.id,
+              type: "function",
+              function: { name: tc.name, arguments: JSON.stringify(tc.args) },
+            };
+            if (tc.thoughtSignature) {
+              tcPayload.extra_content = { google: { thought_signature: tc.thoughtSignature } };
+            } else if (tcIdx === 0 && isGemRoute) {
+              tcPayload.extra_content = { google: { thought_signature: "skip_thought_signature_validator" } };
+            }
+            return tcPayload;
+          }),
         };
       }
       if (m.role === "tool") {
@@ -298,7 +307,12 @@ export class ModelClient {
       choices?: Array<{
         message?: {
           content?: string;
-          tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
+          tool_calls?: Array<{
+            id?: string;
+            thought_signature?: string;
+            extra_content?: { google?: { thought_signature?: string } };
+            function?: { name?: string; arguments?: string };
+          }>;
         };
       }>;
     };
@@ -310,7 +324,13 @@ export class ModelClient {
       } catch {
         args = {};
       }
-      return { id: tc.id ?? `call_${i}`, name: tc.function?.name ?? "", args };
+      const sig = tc.extra_content?.google?.thought_signature ?? tc.thought_signature;
+      return {
+        id: tc.id ?? `call_${i}`,
+        name: tc.function?.name ?? "",
+        args,
+        ...(sig ? { thoughtSignature: sig } : {}),
+      };
     });
     return { text: msg?.content ?? "", toolCalls: calls, promptTokens: data.usage?.prompt_tokens };
   }
