@@ -1112,7 +1112,8 @@ export function buildSidebarHtml(nonce: string): string {
     thought: svgIco("<path d='M9 18h6'/><path d='M10 22h4'/><path d='M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14'/>"),
     chevRight: svgIco("<path d='m9 18 6-6-6-6'/>"),
     gear: svgIco("<circle cx='12' cy='12' r='3'/><path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z'/>"),
-    check: svgIco("<path d='M20 6 9 17l-5-5'/>")
+    check: svgIco("<path d='M20 6 9 17l-5-5'/>"),
+    circle: svgIco("<circle cx='12' cy='12' r='8'/>")
   };
 
   function formatToolMeta(toolName, args, diffStats, running) {
@@ -1205,6 +1206,48 @@ export function buildSidebarHtml(nonce: string): string {
       stem.className = "timeline-stem";
       activeTurn.timeline.appendChild(stem);
       activeTurn.currentStem = stem;
+      scrollToBottomIfNear(false);
+    } else if (ev.kind === "tasks") {
+      let box = activeTurn.timeline.querySelector(".task-checklist");
+      if (!box) {
+        box = document.createElement("div");
+        box.className = "task-checklist";
+        box.style.display = "flex";
+        box.style.flexDirection = "column";
+        box.style.gap = "4px";
+        box.style.padding = "7px 10px";
+        box.style.borderRadius = "8px";
+        box.style.border = "1px solid var(--border)";
+        box.style.background = "var(--surface)";
+        box.style.fontSize = "11.5px";
+        activeTurn.timeline.appendChild(box);
+      }
+      box.innerHTML = "";
+      (ev.tasks || []).forEach((t) => {
+        const row = document.createElement("div");
+        row.style.display = "flex";
+        row.style.alignItems = "center";
+        row.style.gap = "7px";
+        const iconSpan = document.createElement("span");
+        iconSpan.style.display = "inline-flex";
+        if (t.status === "completed") {
+          iconSpan.style.color = "#22c55e";
+          iconSpan.innerHTML = ICONS.check;
+        } else if (t.status === "in_progress") {
+          iconSpan.style.color = "#8b5cf6";
+          iconSpan.innerHTML = ICONS.sparkle;
+        } else {
+          iconSpan.style.opacity = "0.5";
+          iconSpan.innerHTML = ICONS.circle;
+        }
+        const lbl = document.createElement("span");
+        lbl.textContent = String(t.title || "");
+        if (t.status === "completed") lbl.style.opacity = "0.7";
+        else if (t.status === "in_progress") lbl.style.fontWeight = "600";
+        row.appendChild(iconSpan);
+        row.appendChild(lbl);
+        box.appendChild(row);
+      });
       scrollToBottomIfNear(false);
     } else if (ev.kind === "tool_start") {
       const parent = activeTurn.currentStem || activeTurn.timeline;
@@ -1651,6 +1694,82 @@ export function buildSidebarHtml(nonce: string): string {
         approvalHost.innerHTML = "";
         vscode.postMessage({ type: "approvalResponse", id: msg.id, approved: false });
       });
+    } else if (msg.type === "askUserRequest") {
+      if (!activeTurn) startActiveTurn();
+      const card = document.createElement("div");
+      card.style.padding = "9px 11px";
+      card.style.borderRadius = "9px";
+      card.style.border = "1px solid rgba(139, 92, 246, 0.4)";
+      card.style.background = "rgba(139, 92, 246, 0.08)";
+      card.style.display = "flex";
+      card.style.flexDirection = "column";
+      card.style.gap = "7px";
+      const qTitle = document.createElement("div");
+      qTitle.style.fontWeight = "600";
+      qTitle.style.fontSize = "12px";
+      qTitle.textContent = String(msg.question || "Choose an option:");
+      card.appendChild(qTitle);
+      const pillRow = document.createElement("div");
+      pillRow.style.display = "flex";
+      pillRow.style.flexWrap = "wrap";
+      pillRow.style.gap = "6px";
+      const finishChoice = (ans) => {
+        Array.from(card.querySelectorAll("button, input")).forEach((el) => (el.disabled = true));
+        const resNote = document.createElement("div");
+        resNote.style.fontSize = "11px";
+        resNote.style.opacity = "0.8";
+        resNote.textContent = "Selected: " + ans;
+        card.appendChild(resNote);
+        vscode.postMessage({ type: "askUserResponse", id: msg.id, answer: ans });
+      };
+      (Array.isArray(msg.options) ? msg.options : []).forEach((opt) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn-secondary";
+        b.style.borderRadius = "999px";
+        b.style.padding = "4px 10px";
+        b.style.fontSize = "11.5px";
+        b.textContent = String(opt);
+        b.addEventListener("click", () => finishChoice(String(opt)));
+        pillRow.appendChild(b);
+      });
+      card.appendChild(pillRow);
+      if (msg.allowCustom !== false) {
+        const customRow = document.createElement("div");
+        customRow.style.display = "flex";
+        customRow.style.gap = "6px";
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.placeholder = "Or type a custom answer...";
+        inp.style.flex = "1";
+        inp.style.fontSize = "11.5px";
+        inp.style.padding = "4px 8px";
+        inp.style.borderRadius = "6px";
+        inp.style.border = "1px solid var(--border)";
+        inp.style.background = "var(--vscode-input-background)";
+        inp.style.color = "var(--vscode-foreground)";
+        const sendBtn = document.createElement("button");
+        sendBtn.type = "button";
+        sendBtn.className = "btn-primary";
+        sendBtn.style.padding = "4px 10px";
+        sendBtn.style.fontSize = "11.5px";
+        sendBtn.textContent = "Submit";
+        sendBtn.addEventListener("click", () => {
+          const val = inp.value.trim();
+          if (val) finishChoice(val);
+        });
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && inp.value.trim()) {
+            e.preventDefault();
+            finishChoice(inp.value.trim());
+          }
+        });
+        customRow.appendChild(inp);
+        customRow.appendChild(sendBtn);
+        card.appendChild(customRow);
+      }
+      activeTurn.timeline.appendChild(card);
+      scrollToBottomIfNear(false);
     } else if (msg.type === "turnComplete") {
       btnSend.style.display = "inline-flex";
       btnStop.style.display = "none";

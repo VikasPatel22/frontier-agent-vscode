@@ -706,3 +706,69 @@ test("Shared ~/.frontier/: loads FRONTIER.md, SKILL.md modules (list_skills/use_
     assert.ok(res.traces[1].outputPreview.includes("default-src 'none'"));
   });
 });
+
+test("Stage 1 UX: unique Marketplace name, ask_user in all modes, and live update_tasks timeline", async () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
+  assert.equal(pkg.name, "frontieragent-ai");
+  assert.equal(pkg.displayName, "FrontierAgent AI");
+
+  const html = buildSidebarHtml("stage1-nonce");
+  assert.ok(html.includes('msg.type === "askUserRequest"'));
+  assert.ok(html.includes("task-checklist"));
+  const m = html.match(/<script nonce="stage1-nonce">([\s\S]*?)<\/script>/);
+  assert.ok(m && m[1]);
+  assert.doesNotThrow(() => new vm.Script(m[1]));
+
+  await withTempWorkspace(async (dir) => {
+    const sb = new WorkspaceSandbox(dir);
+    let step = 0;
+    const taskEvents: unknown[] = [];
+
+    class Stage1UxModel extends ModelClient {
+      async chat(_cfg: ProviderConfig, msgs: ChatMessage[]): Promise<ModelCompletion> {
+        step += 1;
+        if (step === 1) {
+          return {
+            text: "",
+            toolCalls: [
+              { id: "a1", name: "ask_user", args: { question: "Choose UI theme?", options: ["Minimal", "Dark"] } },
+              { id: "t1", name: "update_tasks", args: { tasks: [{ id: "1", title: "Audit files", status: "in_progress" }] } },
+            ],
+          };
+        }
+        if (step === 2) {
+          assert.ok(msgs.some((m) => m.role === "tool" && m.content === "Dark"));
+          return {
+            text: "",
+            toolCalls: [{ id: "t2", name: "update_tasks", args: { tasks: [{ id: "1", title: "Audit files", status: "completed" }] } }],
+          };
+        }
+        return { text: "Chosen Dark cleanly and finished checklist.", toolCalls: [] };
+      }
+    }
+
+    const engine = new FrontierAgentEngine({ workspace: sb, modelClient: new Stage1UxModel() });
+    const res = await engine.runTurn("Pick theme and audit", { provider: "custom", model: "default" }, "plan", {
+      onAskUser: async () => "Dark",
+      onTimelineEvent: (ev) => {
+        if (ev.kind === "tasks") taskEvents.push(ev.tasks);
+      },
+    });
+    assert.equal(res.answer, "Chosen Dark cleanly and finished checklist.");
+    assert.equal(taskEvents.length, 2);
+
+    // Headless fallback when onAskUser omitted
+    step = 0;
+    const engine2 = new FrontierAgentEngine({ workspace: sb, modelClient: new class extends ModelClient {
+      async chat(): Promise<ModelCompletion> {
+        step += 1;
+        if (step === 1) {
+          return { text: "", toolCalls: [{ id: "a1", name: "ask_user", args: { question: "Pick?", options: ["Alpha", "Beta"] } }] };
+        }
+        return { text: "Defaulted cleanly to Alpha.", toolCalls: [] };
+      }
+    }() });
+    const res2 = await engine2.runTurn("Headless", { provider: "custom", model: "default" }, "plan");
+    assert.ok(res2.traces[0].outputPreview.includes("Alpha"));
+  });
+});

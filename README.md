@@ -36,16 +36,26 @@ Built on the complete Frontier Agent architecture — **all core engines are bun
 
 ---
 
+## Install & Download Sources
+
+- **Zero-Setup Universal Installer** (installs FrontierAgent CLI + `FrontierAgent AI` VS Code extension together):
+  - **PowerShell:** `irm https://builtbyvikas.pages.dev/install.ps1 | iex`
+  - **Windows CMD:** `curl -fsSL https://builtbyvikas.pages.dev/install.bat -o %TEMP%\install.bat && %TEMP%\install.bat`
+  - **macOS / Linux / Git Bash / WSL:** `curl -fsSL https://builtbyvikas.pages.dev/install.sh | bash`
+- **Prebuilt `.vsix` Release Asset**: Download `frontieragent-ai-0.3.0.vsix` from [GitHub Releases](https://github.com/VikasPatel22/frontier-agent-vscode/releases/latest) and run `code --install-extension frontieragent-ai-0.3.0.vsix --force`.
+- **Visual Studio Marketplace**: Search **FrontierAgent AI** (`VikasPatel22.frontieragent-ai`).
+
 ## Local Development & Packaging
 
 ```bash
 npm install
 npm test
 npm run compile
-npx @vscode/vsce package
+npx @vscode/vsce package --no-dependencies
+code --install-extension ./frontieragent-ai-0.3.0.vsix --force
 ```
 
-Then install the generated `.vsix` directly in VS Code via **Extensions → Install from VSIX...**.
+Then install the generated `frontieragent-ai-0.3.0.vsix` directly in VS Code via **Extensions → Install from VSIX...**.
 
 ---
 

@@ -19,7 +19,7 @@ import { WorkspaceSandbox } from "./workspace.js";
 
 export type AutonomyMode = "safe" | "auto" | "plan" | "yolo";
 
-export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "web_search", "web_scrape", "list_skills", "use_skill", "browser_open", "browser_snapshot", "browser_screenshot"]);
+export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "web_search", "web_scrape", "list_skills", "use_skill", "ask_user", "update_tasks", "browser_open", "browser_snapshot", "browser_screenshot"]);
 export const MUTATING_TOOLS = new Set(["write_file", "edit_file", "run_command", "browser_act", "browser_eval"]);
 
 export const AGENT_TOOLS: ToolDefinition[] = [
@@ -171,7 +171,48 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       required: ["js"],
     },
   },
+  {
+    name: "ask_user",
+    description: "Prompt the user with 2-4 concrete options (and optional custom input) ONLY when a build, refactor, or destructive action has genuine ambiguity.",
+    parameters: {
+      type: "object",
+      properties: {
+        question: { type: "string" },
+        options: { type: "array", items: { type: "string" } },
+        allow_custom: { type: "boolean", default: true },
+      },
+      required: ["question", "options"],
+    },
+  },
+  {
+    name: "update_tasks",
+    description: "Render a live task checklist during multi-step builds, refactors, debugging, or 3+ sequential tool calls (NEVER use for direct questions or single lookups).",
+    parameters: {
+      type: "object",
+      properties: {
+        tasks: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              title: { type: "string" },
+              status: { type: "string", enum: ["pending", "in_progress", "completed"] },
+            },
+            required: ["id", "title", "status"],
+          },
+        },
+      },
+      required: ["tasks"],
+    },
+  },
 ];
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  status: "pending" | "in_progress" | "completed";
+}
 
 export interface DiffStats {
   added: number;
@@ -180,6 +221,7 @@ export interface DiffStats {
 
 export type TimelineEvent =
   | { kind: "thought"; step: number; durationSec: number; preview?: string }
+  | { kind: "tasks"; tasks: TaskItem[] }
   | { kind: "tool_start"; id: string; toolName: string; args: Record<string, unknown>; diffStats?: DiffStats }
   | { kind: "tool_done"; id: string; trace: ToolTraceItem; diffStats?: DiffStats };
 
@@ -203,6 +245,7 @@ export interface TurnCallbacks {
   onToolTrace?: (trace: ToolTraceItem) => void;
   onTimelineEvent?: (event: TimelineEvent) => void;
   requestApproval?: (toolName: string, args: Record<string, unknown>) => Promise<boolean>;
+  onAskUser?: (question: string, options: string[], allowCustom: boolean) => Promise<string>;
   onPostEditDiagnostics?: (filePath: string) => Promise<string | undefined>;
   editorContext?: string;
   contextLength?: number;
@@ -237,7 +280,7 @@ export interface FrontierEngineOptions {
 }
 
 const BASE_SYSTEM_PROMPT =
-  "You are FrontierAgent inside VS Code. Each turn may include live [VS Code Editor Context] with the active open file, cursor/selection, open tabs, and workspace root—use it directly to answer questions about the currently open file or code. Always read files before editing, apply minimal surgical diffs with `edit_file`, verify edits with `run_command`, and never invent file contents or numbers not observed in context or tools.";
+  "You are FrontierAgent inside VS Code. Each turn may include live [VS Code Editor Context] with the active open file, cursor/selection, open tabs, and workspace root—use it directly. Route by intent: (1) Direct Answer Mode (questions, explanations, code reviews, single lookups): reply crisply in text/code, do NOT call update_tasks, do NOT create files, and do NOT emit a Completion Walkthrough; (2) Clarification: call ask_user with 2-4 concrete options only when a build/refactor/destructive action has genuine ambiguity; (3) Task Execution Mode (multi-file builds, refactors, debugging, or 3+ sequential tool calls): track progress with update_tasks and end with a concise Completion Walkthrough (Summary, Changes Made with +added -removed, Verification). Always read files before editing, apply minimal diffs with edit_file, verify edits with run_command, and never fabricate file contents or test outputs.";
 
 export class FrontierAgentEngine {
   readonly workspace: WorkspaceSandbox;
@@ -449,7 +492,7 @@ export class FrontierAgentEngine {
           args: tc.args,
           diffStats,
         });
-        const execOut = await this.executeToolCall(tc, mode, callbacks.requestApproval);
+        const execOut = await this.executeToolCall(tc, mode, callbacks);
         if (execOut.images && execOut.images.length > 0) {
           pendingStepImages.push(...execOut.images);
         }
@@ -533,8 +576,39 @@ export class FrontierAgentEngine {
   private async executeToolCall(
     tc: ToolCallRequest,
     mode: AutonomyMode,
-    requestApproval?: (toolName: string, args: Record<string, unknown>) => Promise<boolean>,
+    callbacks: TurnCallbacks = {},
   ): Promise<{ success: boolean; output: string; images?: McpImageAttachment[] }> {
+    const requestApproval = callbacks.requestApproval;
+    if (tc.name === "ask_user") {
+      const question = String(tc.args.question ?? "").trim();
+      const options = Array.isArray(tc.args.options) ? tc.args.options.map((o) => String(o).trim()).filter(Boolean) : [];
+      const allowCustom = tc.args.allow_custom !== false;
+      if (!callbacks.onAskUser) {
+        const def = options[0] ?? "proceed with safest default";
+        return { success: true, output: `[non-interactive] Skipped ask_user prompt; defaulted to: ${def}` };
+      }
+      const answer = await callbacks.onAskUser(question, options, allowCustom);
+      return { success: true, output: answer };
+    }
+
+    if (tc.name === "update_tasks") {
+      const rawTasks = Array.isArray(tc.args.tasks) ? tc.args.tasks : [];
+      const tasks: TaskItem[] = rawTasks.map((t: unknown, idx: number) => {
+        const obj = (t && typeof t === "object" ? t : {}) as Record<string, unknown>;
+        const rawSt = String(obj.status ?? "pending").toLowerCase();
+        const status: TaskItem["status"] =
+          rawSt === "completed" || rawSt === "in_progress" ? rawSt : "pending";
+        return {
+          id: String(obj.id ?? idx + 1),
+          title: String(obj.title ?? "").trim() || `Task ${idx + 1}`,
+          status,
+        };
+      });
+      callbacks.onTimelineEvent?.({ kind: "tasks", tasks });
+      const done = tasks.filter((t) => t.status === "completed").length;
+      return { success: true, output: `Updated checklist: ${done}/${tasks.length} completed.` };
+    }
+
     if (this.mcpManager?.isMcpTool(tc.name)) {
       const readOnly = this.mcpManager.isReadOnly(tc.name);
       if (mode === "plan" && !readOnly) {

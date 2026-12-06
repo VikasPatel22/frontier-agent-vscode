@@ -35,6 +35,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   private pendingOpenSettings = false;
   private abortController?: AbortController;
   private pendingApprovals = new Map<string, (approved: boolean) => void>();
+  private pendingUserPrompts = new Map<string, (answer: string) => void>();
   private readonly modelClient = new ModelClient();
   private readonly mcp: McpClientManager;
 
@@ -160,6 +161,14 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           if (resolve) {
             this.pendingApprovals.delete(String(msg.id));
             resolve(Boolean(msg.approved));
+          }
+          break;
+        }
+        case "askUserResponse": {
+          const resolve = this.pendingUserPrompts.get(String(msg.id));
+          if (resolve) {
+            this.pendingUserPrompts.delete(String(msg.id));
+            resolve(String(msg.answer ?? ""));
           }
           break;
         }
@@ -549,6 +558,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           editorContext,
           contextLength,
           onPostEditDiagnostics: (filePath) => this.getPostEditDiagnostics(filePath),
+          onAskUser: (question, options, allowCustom) =>
+            new Promise<string>((resolve) => {
+              const id = crypto.randomUUID().slice(0, 8);
+              this.pendingUserPrompts.set(id, resolve);
+              this.view?.webview.postMessage({ type: "askUserRequest", id, question, options, allowCustom });
+            }),
           onStatus: (text) => this.view?.webview.postMessage({ type: "status", text }),
           onToolTrace: (trace) => this.view?.webview.postMessage({ type: "toolTrace", trace }),
           onTimelineEvent: (event) => this.view?.webview.postMessage({ type: "timeline", event }),
