@@ -39,29 +39,6 @@ export function buildSidebarHtml(nonce: string): string {
     overflow: hidden;
   }
 
-  /* Compact floating top header bar */
-  .topbar {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 8px 12px 6px;
-    flex-shrink: 0;
-  }
-  .session-pill {
-    flex: 0 1 auto;
-    max-width: 90%;
-    padding: 5px 13px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--vscode-foreground, #e4e4e7);
-    font-size: 12px;
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   /* Scrollable chat canvas - min-height: 0 fixes flex column scrolling lock */
   .feed {
     flex: 1 1 0%;
@@ -69,7 +46,7 @@ export function buildSidebarHtml(nonce: string): string {
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
-    padding: 8px 14px 18px;
+    padding: 12px 14px 18px;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -94,11 +71,6 @@ export function buildSidebarHtml(nonce: string): string {
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--vscode-foreground);
-    margin-bottom: 5px;
-  }
-  .empty-sub {
-    font-size: 11.5px;
-    color: var(--muted);
   }
 
   .msg {
@@ -1051,14 +1023,9 @@ export function buildSidebarHtml(nonce: string): string {
 </style>
 </head>
 <body>
-  <div class="topbar">
-    <div class="session-pill" id="sessionTitlePill">FrontierAgent</div>
-  </div>
-
   <div class="feed" id="feed">
     <div class="empty-state" id="emptyState">
       <div class="empty-title">What are we building today?</div>
-      <div class="empty-sub">Enter to send · Shift+Enter for new line</div>
     </div>
   </div>
 
@@ -1251,7 +1218,6 @@ export function buildSidebarHtml(nonce: string): string {
   const promptInput = document.getElementById("promptInput");
   const statusline = document.getElementById("statusline");
   const approvalHost = document.getElementById("approvalHost");
-  const sessionTitlePill = document.getElementById("sessionTitlePill");
   const btnScrollBottom = document.getElementById("btnScrollBottom");
   const plusMenu = document.getElementById("plusMenu");
   const modelMenu = document.getElementById("modelMenu");
@@ -1904,12 +1870,6 @@ export function buildSidebarHtml(nonce: string): string {
     if (!text && imgs.length === 0) return;
     plusMenu.classList.remove("open");
     modelMenu.classList.remove("open");
-    if (sessionTitlePill && (!sessionTitlePill.dataset.locked || sessionTitlePill.dataset.locked === "0")) {
-      const rawLabel = text || (imgs.length + " image(s)");
-      const compactTitle = rawLabel.split(NL).join(" ").trim().slice(0, 42);
-      sessionTitlePill.textContent = compactTitle + (rawLabel.length > 42 ? "..." : "");
-      sessionTitlePill.dataset.locked = "1";
-    }
     appendMessage("user", "", text, "", feed, imgs);
     startActiveTurn();
     promptInput.value = "";
@@ -2201,12 +2161,7 @@ export function buildSidebarHtml(nonce: string): string {
     feed.innerHTML =
       '<div class="empty-state" id="emptyState">' +
         '<div class="empty-title">What are we building today?</div>' +
-        '<div class="empty-sub">Enter to send · Shift+Enter for new line</div>' +
       '</div>';
-    if (sessionTitlePill) {
-      sessionTitlePill.textContent = "FrontierAgent";
-      sessionTitlePill.dataset.locked = "0";
-    }
     statusline.textContent = "";
     updateScrollBottomBtn();
   }
