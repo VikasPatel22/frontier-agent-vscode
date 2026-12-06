@@ -344,7 +344,7 @@ test("inferModelContextLimit, 80% compaction threshold, and automatic message co
 test("v0.2.0: inline SVG icons replace emojis cleanly and maxSteps defaults to 60", () => {
   assert.equal(new AgentCircuitBreaker().maxSteps, 60);
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "0.4.3");
+  assert.equal(pkg.version, "0.4.4");
   assert.equal(pkg.contributes.configuration.properties["frontierAgent.maxSteps"].default, 60);
 
   const html = buildSidebarHtml("test-nonce-020");
@@ -924,4 +924,21 @@ test("v0.4.3: ModelClient custom OpenAI-compat endpoint captures & echoes extra_
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test("v0.4.4: Webview bounds large approval previews with sticky actions and includes clean timeline controls", () => {
+  const html = buildSidebarHtml("nonce-044");
+  const scriptMatch = html.match(/<script nonce="nonce-044">([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch && scriptMatch[1], "Expected webview script block");
+  assert.doesNotThrow(() => new vm.Script(scriptMatch[1]));
+
+  assert.ok(html.includes(".approval-preview"));
+  assert.ok(html.includes("max-height: min(44vh, 300px)"));
+  assert.ok(html.includes("overflow-y: auto"));
+  assert.ok(html.includes("formatApprovalPreview"));
+  assert.ok(html.includes("id='approveExpandBtn'"));
+  assert.ok(html.includes('id="btnScrollBottom"'));
+  assert.ok(html.includes('id="btnModeQuick"'));
+  assert.ok(html.includes('id="sessionTitlePill"'));
+  assert.ok(html.includes("show-more-btn"));
 });

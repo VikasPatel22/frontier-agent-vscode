@@ -1,4 +1,4 @@
-/** Minimal, strict-CSP VS Code Webview UI inspired by clean pill-composer UX + inline Settings drawer. */
+/** Sleek dark-first VS Code Webview UI with compact inline action rows, bounded approval drawer, and pill composer. */
 
 export function buildSidebarHtml(nonce: string): string {
   return `<!DOCTYPE html>
@@ -10,14 +10,17 @@ export function buildSidebarHtml(nonce: string): string {
 <title>FrontierAgent</title>
 <style>
   :root {
-    --accent: #8b5cf6;
-    --accent-soft: rgba(139, 92, 246, 0.14);
-    --peach: #e88d63;
+    --accent: #2563eb;
+    --accent-bright: #1d9bf0;
+    --accent-soft: rgba(37, 99, 235, 0.16);
     --ok: #22c55e;
     --warn: #f59e0b;
     --err: #ef4444;
-    --surface: rgba(255, 255, 255, 0.04);
-    --border: rgba(255, 255, 255, 0.11);
+    --surface: rgba(255, 255, 255, 0.045);
+    --surface-hover: rgba(255, 255, 255, 0.075);
+    --border: rgba(255, 255, 255, 0.10);
+    --muted: rgba(255, 255, 255, 0.56);
+    --card-bg: rgba(255, 255, 255, 0.055);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -27,13 +30,55 @@ export function buildSidebarHtml(nonce: string): string {
     height: 100vh;
     height: 100%;
     min-height: 0;
-    background: var(--vscode-sideBar-background);
-    color: var(--vscode-foreground);
+    background: var(--vscode-sideBar-background, #141417);
+    color: var(--vscode-foreground, #e4e4e7);
     font-family: var(--vscode-font-family);
     font-size: 13px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  /* Compact floating top header bar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px 6px;
+    flex-shrink: 0;
+  }
+  .topbar-btn {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 28px;
+    border-radius: 50%;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .topbar-btn:hover {
+    background: var(--surface-hover);
+    color: var(--vscode-foreground, #ffffff);
+  }
+  .session-pill {
+    flex: 0 1 auto;
+    max-width: calc(100% - 76px);
+    padding: 5px 13px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--vscode-foreground, #e4e4e7);
+    font-size: 12px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* Scrollable chat canvas - min-height: 0 fixes flex column scrolling lock */
@@ -43,14 +88,14 @@ export function buildSidebarHtml(nonce: string): string {
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
-    padding: 14px 12px 10px;
+    padding: 8px 14px 18px;
     display: flex;
     flex-direction: column;
     gap: 12px;
   }
-  .feed::-webkit-scrollbar { width: 6px; }
+  .feed::-webkit-scrollbar { width: 5px; }
   .feed::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.15);
     border-radius: 999px;
   }
   .feed::-webkit-scrollbar-thumb:hover {
@@ -60,39 +105,65 @@ export function buildSidebarHtml(nonce: string): string {
   .empty-state {
     margin: auto 0;
     text-align: center;
-    padding: 20px 12px;
-    opacity: 0.72;
+    padding: 24px 12px;
+    opacity: 0.78;
   }
   .empty-title {
-    font-size: 15px;
+    font-size: 15.5px;
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--vscode-foreground);
-    margin-bottom: 4px;
+    margin-bottom: 5px;
   }
   .empty-sub {
-    font-size: 11px;
-    opacity: 0.7;
+    font-size: 11.5px;
+    color: var(--muted);
   }
 
   .msg {
-    line-height: 1.52;
+    line-height: 1.54;
     word-break: break-word;
   }
   .msg.user {
     align-self: flex-end;
-    max-width: 86%;
-    padding: 9px 15px;
-    border-radius: 18px;
-    border: none;
-    background: rgba(255, 255, 255, 0.09);
+    max-width: 88%;
+    padding: 11px 14px;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: var(--card-bg);
     color: var(--vscode-foreground);
     white-space: pre-wrap;
+    font-size: 12.8px;
   }
+  .user-body.collapsed {
+    display: -webkit-box;
+    -webkit-line-clamp: 5;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .show-more-btn {
+    margin-top: 8px;
+    padding-top: 7px;
+    width: 100%;
+    border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-family: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    text-align: left;
+  }
+  .show-more-btn:hover { color: var(--vscode-foreground); }
+
   .msg.assistant {
-    padding: 2px 2px 4px;
+    padding: 2px 0 4px;
     border: none;
     background: transparent;
+    font-size: 13px;
   }
   .msg.assistant.err-msg {
     padding: 9px 12px;
@@ -122,16 +193,18 @@ export function buildSidebarHtml(nonce: string): string {
   .md-body pre.code-block {
     margin: 7px 0;
     padding: 9px 11px;
-    border-radius: 8px;
-    background: rgba(0, 0, 0, 0.28);
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.30);
     border: 1px solid var(--border);
     overflow-x: auto;
+    max-height: 280px;
+    overflow-y: auto;
     font-family: var(--vscode-editor-font-family, monospace);
     font-size: 12px;
     line-height: 1.45;
   }
 
-  /* Agent Execution Timeline (Thought + File/Command Pills + Working Shimmer) */
+  /* Agent Execution Timeline: Clean borderless scannable action stream */
   .turn-block {
     display: flex;
     flex-direction: column;
@@ -140,124 +213,157 @@ export function buildSidebarHtml(nonce: string): string {
   .timeline {
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 5px;
   }
   .timeline-stem {
-    margin-left: 7px;
-    padding-left: 14px;
-    border-left: 1px solid rgba(255, 255, 255, 0.14);
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 4px;
   }
+
+  /* Compact task checklist pill card */
+  .task-checklist {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.03);
+    font-size: 12px;
+    margin: 2px 0 4px;
+  }
+
+  /* Quiet thought divider + intermediate narration */
   details.thought-item {
     font-size: 12px;
-    opacity: 0.72;
+    color: var(--muted);
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    margin-bottom: 2px;
   }
   details.thought-item summary {
     list-style: none;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     user-select: none;
+    color: var(--muted);
   }
   details.thought-item summary::-webkit-details-marker { display: none; }
-  details.thought-item summary:hover { opacity: 1; }
+  details.thought-item summary:hover { color: var(--vscode-foreground); }
   details.thought-item .thought-chev {
-    opacity: 0.65;
+    opacity: 0.7;
     transition: transform 0.15s ease;
+    display: inline-flex;
   }
   details.thought-item[open] .thought-chev { transform: rotate(90deg); }
   details.thought-item .thought-preview {
-    margin: 5px 0 2px 21px;
-    font-size: 11.5px;
-    opacity: 0.85;
+    margin: 6px 0 2px;
+    font-size: 11.8px;
+    color: var(--muted);
     white-space: pre-wrap;
     line-height: 1.45;
   }
-
-  details.tool-chip {
-    display: inline-block;
-    max-width: 100%;
-    border-radius: 9px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: rgba(255, 255, 255, 0.04);
-    transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+  .step-narration {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--vscode-foreground);
+    padding: 4px 0 3px;
   }
-  details.tool-chip.running {
-    border-color: rgba(139, 92, 246, 0.65);
-    background: rgba(139, 92, 246, 0.10);
-    box-shadow: 0 0 12px rgba(139, 92, 246, 0.22);
+
+  /* Borderless Grok-Build style inline tool action rows */
+  details.tool-chip {
+    display: block;
+    max-width: 100%;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    transition: background 0.14s ease;
+  }
+  details.tool-chip:hover {
+    background: rgba(255, 255, 255, 0.035);
+  }
+  details.tool-chip.running .chip-verb,
+  details.tool-chip.running .chip-target {
+    color: var(--vscode-foreground);
   }
   details.tool-chip summary {
     list-style: none;
     cursor: pointer;
-    padding: 5px 10px;
-    display: inline-flex;
+    padding: 3px 4px;
+    display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 7px;
-    font-size: 12px;
+    font-size: 12.4px;
     user-select: none;
     max-width: 100%;
+    min-width: 0;
   }
   details.tool-chip summary::-webkit-details-marker { display: none; }
   .chip-icon {
-    opacity: 0.85;
+    color: var(--muted);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
   }
+  details.tool-chip.running .chip-icon {
+    color: var(--accent-bright);
+  }
   .chip-verb {
-    opacity: 0.9;
-    font-weight: 500;
+    color: var(--muted);
+    font-weight: 400;
+    flex-shrink: 0;
   }
   .chip-target {
     font-weight: 500;
-    color: var(--vscode-foreground);
+    color: rgba(255, 255, 255, 0.88);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 185px;
+    min-width: 0;
   }
   .chip-cmd {
     font-family: var(--vscode-editor-font-family, monospace);
-    font-size: 11px;
-    background: rgba(0, 0, 0, 0.28);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 6px;
-    padding: 2px 7px;
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.82);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 190px;
+    min-width: 0;
   }
   .chip-diff-add {
     color: #22c55e;
     font-weight: 600;
-    font-size: 11.5px;
+    font-size: 11.8px;
     font-family: var(--vscode-editor-font-family, monospace);
+    flex-shrink: 0;
   }
   .chip-diff-del {
     color: #ef4444;
     font-weight: 600;
-    font-size: 11.5px;
+    font-size: 11.8px;
     font-family: var(--vscode-editor-font-family, monospace);
+    flex-shrink: 0;
   }
   .chip-fail {
     color: var(--err);
     font-size: 11px;
     font-weight: 600;
+    flex-shrink: 0;
   }
   details.tool-chip pre {
-    margin: 0;
-    padding: 6px 10px 8px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    margin: 3px 4px 6px 22px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(0, 0, 0, 0.30);
     white-space: pre-wrap;
     word-break: break-word;
-    opacity: 0.85;
+    opacity: 0.88;
     font-size: 11px;
     max-height: 180px;
     overflow-y: auto;
@@ -267,11 +373,10 @@ export function buildSidebarHtml(nonce: string): string {
   .working-row {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 0 9px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    font-size: 12.5px;
-    opacity: 0.78;
+    gap: 7px;
+    padding: 4px 2px 6px;
+    font-size: 12px;
+    color: var(--muted);
   }
   .sparkle-spin {
     display: inline-flex;
@@ -289,12 +394,12 @@ export function buildSidebarHtml(nonce: string): string {
   .ui-ico,
   .icon {
     display: inline-block;
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
     flex-shrink: 0;
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.85;
+    stroke-width: 1.75;
     stroke-linecap: round;
     stroke-linejoin: round;
     vertical-align: -0.15em;
@@ -307,7 +412,7 @@ export function buildSidebarHtml(nonce: string): string {
 
   .audit-badge {
     font-size: 10px;
-    padding: 2px 7px;
+    padding: 2px 8px;
     border-radius: 999px;
     display: inline-block;
     margin-top: 7px;
@@ -317,63 +422,143 @@ export function buildSidebarHtml(nonce: string): string {
   .audit-ok { background: rgba(34,197,94,0.12); color: var(--ok); }
   .audit-bad { background: rgba(239,68,68,0.14); color: var(--err); }
 
-  /* Inline Safe-Mode approval prompt */
+  /* Bounded Safe-Mode approval prompt - preview scrolls, actions ALWAYS stay visible */
   .approval {
-    margin: 0 10px 6px;
-    padding: 9px 10px;
-    border: 1px solid rgba(245, 158, 11, 0.6);
-    border-radius: 10px;
-    background: rgba(245, 158, 11, 0.09);
+    margin: 0 10px 8px;
+    padding: 10px 12px;
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    border-radius: 14px;
+    background: var(--vscode-editor-background, #1b1b1f);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: min(44vh, 300px);
+    flex-shrink: 0;
+    overflow: hidden;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
   }
-  .approval-actions { display: flex; gap: 6px; margin-top: 7px; }
+  .approval.expanded {
+    max-height: min(68vh, 460px);
+  }
+  .approval-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .approval-title {
+    font-size: 12px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .approval-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .approval-preview {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: 175px;
+    overflow-y: auto;
+    overflow-x: auto;
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(0, 0, 0, 0.30);
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .approval.expanded .approval-preview {
+    max-height: 340px;
+  }
+  .approval-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-shrink: 0;
+  }
   .btn-primary {
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-bright);
+    color: #ffffff;
     border: none;
-    border-radius: 6px;
-    padding: 5px 11px;
+    border-radius: 999px;
+    padding: 5px 14px;
     font-size: 11.5px;
     cursor: pointer;
-    font-weight: 500;
+    font-weight: 600;
   }
+  .btn-primary:hover { opacity: 0.92; }
   .btn-secondary {
-    background: transparent;
+    background: rgba(255, 255, 255, 0.06);
     color: var(--vscode-foreground);
     border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 5px 11px;
+    border-radius: 999px;
+    padding: 5px 13px;
     font-size: 11.5px;
     cursor: pointer;
   }
+  .btn-secondary:hover { background: rgba(255, 255, 255, 0.11); }
 
   .statusline {
     display: none;
   }
 
-  /* Sleek 2-row composer matching reference pill-container + floating menus */
+  /* Floating composer shell + centered scroll-to-bottom pill */
   .composer-wrap {
-    padding: 6px 10px 10px;
+    padding: 4px 10px 10px;
     position: relative;
+    flex-shrink: 0;
   }
+  .scroll-bottom-btn {
+    position: absolute;
+    top: -36px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(28, 28, 32, 0.94);
+    color: var(--vscode-foreground, #e4e4e7);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 15;
+    transition: transform 0.12s ease, background 0.15s ease;
+  }
+  .scroll-bottom-btn.visible { display: inline-flex; }
+  .scroll-bottom-btn:hover { background: rgba(45, 45, 52, 0.98); }
 
   .plus-menu,
   .model-menu {
     position: absolute;
-    bottom: calc(100% + 2px);
+    bottom: calc(100% + 4px);
     left: 10px;
-    background: var(--vscode-menu-background, var(--vscode-editor-background));
+    background: var(--vscode-menu-background, #1c1c20);
     border: 1px solid var(--border);
-    border-radius: 12px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+    border-radius: 14px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48);
     padding: 6px;
     display: none;
     flex-direction: column;
     gap: 3px;
     z-index: 25;
   }
-  .plus-menu {
-    min-width: 205px;
-  }
+  .plus-menu { min-width: 210px; }
   .model-menu {
     right: 10px;
     max-height: 270px;
@@ -400,11 +585,11 @@ export function buildSidebarHtml(nonce: string): string {
     background: transparent;
     border: 1px solid transparent;
     color: var(--vscode-foreground);
-    border-radius: 5px;
+    border-radius: 6px;
     padding: 2px 6px;
     font-size: 11px;
     cursor: pointer;
-    opacity: 0.78;
+    opacity: 0.8;
   }
   .mini-icon-btn:hover {
     opacity: 1;
@@ -415,15 +600,15 @@ export function buildSidebarHtml(nonce: string): string {
     background: var(--vscode-input-background);
     color: var(--vscode-input-foreground);
     border: 1px solid var(--vscode-input-border, var(--border));
-    border-radius: 7px;
-    padding: 4px 8px;
+    border-radius: 8px;
+    padding: 5px 8px;
     font-size: 11.5px;
     font-family: inherit;
     outline: none;
     margin: 3px 0;
   }
   .model-filter:focus {
-    border-color: var(--vscode-focusBorder, var(--accent));
+    border-color: var(--vscode-focusBorder, var(--accent-bright));
   }
   .model-list {
     overflow-y: auto;
@@ -443,7 +628,7 @@ export function buildSidebarHtml(nonce: string): string {
     color: var(--vscode-foreground);
     text-align: left;
     padding: 6px 8px;
-    border-radius: 7px;
+    border-radius: 8px;
     font-size: 11.5px;
     cursor: pointer;
     font-family: var(--vscode-editor-font-family, inherit);
@@ -476,7 +661,7 @@ export function buildSidebarHtml(nonce: string): string {
     color: var(--vscode-foreground);
     text-align: left;
     padding: 6px 9px;
-    border-radius: 6px;
+    border-radius: 7px;
     font-size: 11.5px;
     cursor: pointer;
   }
@@ -488,15 +673,16 @@ export function buildSidebarHtml(nonce: string): string {
   .composer-box {
     display: flex;
     flex-direction: column;
-    gap: 9px;
-    background: var(--vscode-input-background);
-    border: 1px solid var(--vscode-input-border, rgba(255, 255, 255, 0.15));
-    border-radius: 20px;
-    padding: 11px 11px 9px 12px;
-    transition: border-color 0.15s ease;
+    gap: 8px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 22px;
+    padding: 11px 11px 9px 14px;
+    transition: border-color 0.15s ease, background 0.15s ease;
   }
   .composer-box:focus-within {
-    border-color: var(--vscode-focusBorder, var(--accent));
+    border-color: rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.055);
   }
 
   textarea#promptInput {
@@ -504,31 +690,42 @@ export function buildSidebarHtml(nonce: string): string {
     min-width: 0;
     height: 24px;
     min-height: 24px;
-    max-height: 120px;
+    max-height: 136px;
     resize: none;
     border: none;
     background: transparent;
-    color: var(--vscode-input-foreground);
+    color: var(--vscode-input-foreground, #f4f4f5);
     font-family: inherit;
     font-size: 13px;
     line-height: 20px;
-    padding: 2px 4px;
+    padding: 2px 2px;
     outline: none;
     overflow-y: hidden;
+  }
+  textarea#promptInput::-webkit-scrollbar { width: 4px; }
+  textarea#promptInput::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
   }
 
   .composer-toolbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
   }
   .composer-left {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     min-width: 0;
     flex: 1;
+  }
+  .composer-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
   }
 
   .icon-circle {
@@ -536,73 +733,83 @@ export function buildSidebarHtml(nonce: string): string {
     height: 30px;
     flex: 0 0 30px;
     border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.10);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    font-size: 16px;
-    line-height: 1;
     transition: background 0.15s ease, transform 0.1s ease;
   }
-  .icon-circle:active { transform: scale(0.95); }
+  .icon-circle:active { transform: scale(0.94); }
 
   .btn-plus {
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.07);
     color: var(--vscode-foreground);
   }
-  .btn-plus:hover { background: rgba(255, 255, 255, 0.15); }
+  .btn-plus:hover { background: rgba(255, 255, 255, 0.14); }
 
-  .model-pill {
-    height: 30px;
-    max-width: 100%;
+  .model-pill,
+  .mode-pill {
+    height: 28px;
     min-width: 0;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid transparent;
+    background: transparent;
     color: var(--vscode-foreground);
-    padding: 0 11px;
+    padding: 0 9px;
     font-size: 11.5px;
     font-weight: 500;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     transition: background 0.15s ease;
   }
-  .model-pill:hover {
-    background: rgba(255, 255, 255, 0.14);
+  .model-pill {
+    max-width: 150px;
+    color: var(--muted);
+  }
+  .mode-pill {
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .model-pill:hover,
+  .mode-pill:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: var(--vscode-foreground);
   }
   .model-chip-label {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .model-pill .caret {
-    font-size: 10px;
+  .caret {
     opacity: 0.72;
     flex-shrink: 0;
+    display: inline-flex;
   }
 
   .btn-send-pill {
+    width: 32px;
     height: 32px;
-    flex: 0 0 auto;
-    border-radius: 999px;
+    flex: 0 0 32px;
+    border-radius: 50%;
     border: none;
-    padding: 0 14px;
-    background: #8b5cf6;
-    color: #ffffff;
-    font-size: 12px;
-    font-weight: 600;
+    background: rgba(255, 255, 255, 0.13);
+    color: rgba(255, 255, 255, 0.65);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    box-shadow: 0 2px 14px rgba(139, 92, 246, 0.42);
-    transition: opacity 0.15s ease, transform 0.1s ease;
+    justify-content: center;
+    transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  }
+  .btn-send-pill.ready {
+    background: var(--accent-bright);
+    color: #ffffff;
+    box-shadow: 0 2px 12px rgba(29, 155, 240, 0.35);
   }
   .btn-send-pill:hover { opacity: 0.92; }
-  .btn-send-pill:active { transform: scale(0.96); }
+  .btn-send-pill:active { transform: scale(0.94); }
 
   .btn-stop-pill {
     width: 32px;
@@ -612,8 +819,6 @@ export function buildSidebarHtml(nonce: string): string {
     border: none;
     background: #ffffff;
     color: #111111;
-    font-size: 11px;
-    line-height: 1;
     cursor: pointer;
     display: none;
     align-items: center;
@@ -628,7 +833,7 @@ export function buildSidebarHtml(nonce: string): string {
   .settings-overlay {
     position: fixed;
     inset: 0;
-    background: var(--vscode-sideBar-background);
+    background: var(--vscode-sideBar-background, #141417);
     z-index: 50;
     display: none;
     flex-direction: column;
@@ -674,7 +879,7 @@ export function buildSidebarHtml(nonce: string): string {
     background: var(--vscode-input-background);
     color: var(--vscode-input-foreground);
     border: 1px solid var(--vscode-input-border, var(--border));
-    border-radius: 6px;
+    border-radius: 7px;
     padding: 6px 8px;
     font-family: inherit;
     font-size: 12px;
@@ -682,7 +887,7 @@ export function buildSidebarHtml(nonce: string): string {
   }
   .field input:focus,
   .field select:focus {
-    border-color: var(--vscode-focusBorder, var(--accent));
+    border-color: var(--vscode-focusBorder, var(--accent-bright));
   }
   .check-row {
     display: flex;
@@ -702,10 +907,20 @@ export function buildSidebarHtml(nonce: string): string {
 </style>
 </head>
 <body>
+  <div class="topbar">
+    <button class="topbar-btn" id="btnTopNew" title="New session">
+      <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+    </button>
+    <div class="session-pill" id="sessionTitlePill">FrontierAgent</div>
+    <button class="topbar-btn" id="btnTopSettings" title="Agent Configuration">
+      <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+    </button>
+  </div>
+
   <div class="feed" id="feed">
     <div class="empty-state" id="emptyState">
       <div class="empty-title">What are we building today?</div>
-      <div class="empty-sub">Press Enter to send · Shift+Enter for new line</div>
+      <div class="empty-sub">Enter to send · Shift+Enter for new line</div>
     </div>
   </div>
 
@@ -713,12 +928,16 @@ export function buildSidebarHtml(nonce: string): string {
   <div class="statusline" id="statusline"></div>
 
   <div class="composer-wrap">
+    <button class="scroll-bottom-btn" id="btnScrollBottom" title="Scroll to bottom">
+      <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+    </button>
+
     <div class="plus-menu" id="plusMenu">
       <button class="menu-item" id="actSelection"><span>Attach editor selection</span><span class="hint">@sel</span></button>
       <button class="menu-item" id="actSearch"><span>Free web search</span><span class="hint">web</span></button>
       <button class="menu-item" id="actMode"><span>Cycle autonomy mode</span><span class="hint" id="modeHint">SAFE</span></button>
       <button class="menu-item" id="actUndo"><span>Undo last checkpoint</span><span class="hint">revert</span></button>
-      <button class="menu-item" id="actSettings"><span>Provider, API Key & Settings</span><span class="hint"><svg class="icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="3"/><path d="M19.42 15.19l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 12 4.79a7 7 0 0 0-1.41.34l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 19.21 12a7 7 0 0 0 .21 3.19l-1.42 1.42a5 5 0 0 0-1.06 1.06l-1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41-.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0-.34 1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0 .34-1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 4.79z"/></svg></span></button>
+      <button class="menu-item" id="actSettings"><span>Provider, API Key & Settings</span><span class="hint">cfg</span></button>
       <button class="menu-item" id="actNew"><span>New session</span><span class="hint">clear</span></button>
     </div>
 
@@ -726,8 +945,12 @@ export function buildSidebarHtml(nonce: string): string {
       <div class="model-menu-head">
         <span id="modelMenuProvider">Models</span>
         <div class="model-menu-actions">
-          <button class="mini-icon-btn" id="btnRefreshModels" title="Refresh models from endpoint"><svg class="icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M23 4c0-1.1-.9-2-2-2H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v0M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z"/></svg></button>
-          <button class="mini-icon-btn" id="btnModelMenuSettings" title="Configure Provider & API Key"><svg class="icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="3"/><path d="M19.42 15.19l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 12 4.79a7 7 0 0 0-1.41.34l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 19.21 12a7 7 0 0 0 .21 3.19l-1.42 1.42a5 5 0 0 0-1.06 1.06l-1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41-.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0-.34 1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0 .34-1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 4.79z"/></svg></button>
+          <button class="mini-icon-btn" id="btnRefreshModels" title="Refresh models from endpoint">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
+          <button class="mini-icon-btn" id="btnModelMenuSettings" title="Configure Provider & API Key">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          </button>
         </div>
       </div>
       <input class="model-filter" id="modelFilterInput" type="text" placeholder="Filter models..." />
@@ -740,14 +963,26 @@ export function buildSidebarHtml(nonce: string): string {
       <textarea id="promptInput" rows="1" placeholder="Ask anything..."></textarea>
       <div class="composer-toolbar">
         <div class="composer-left">
-          <button class="icon-circle btn-plus" id="btnPlus" title="Actions & Settings">+</button>
+          <button class="icon-circle btn-plus" id="btnPlus" title="Actions & Settings">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          </button>
           <button class="model-pill" id="btnModelQuick" title="Switch model from endpoint">
             <span class="model-chip-label" id="modelChipLabel">gemini-2.5</span>
             <span class="caret"><svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
           </button>
         </div>
-        <button class="btn-send-pill" id="btnSend" title="Send (Enter)"><svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg> Send</button>
-        <button class="btn-stop-pill" id="btnStop" title="Stop turn"><svg class="ui-ico ui-ico-fill" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+        <div class="composer-right">
+          <button class="mode-pill" id="btnModeQuick" title="Cycle autonomy mode">
+            <span id="modeQuickLabel">Safe</span>
+            <span class="caret"><svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+          </button>
+          <button class="btn-send-pill" id="btnSend" title="Send (Enter)">
+            <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          </button>
+          <button class="btn-stop-pill" id="btnStop" title="Stop turn">
+            <svg class="ui-ico ui-ico-fill" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -756,7 +991,7 @@ export function buildSidebarHtml(nonce: string): string {
   <div class="settings-overlay" id="settingsPanel">
     <div class="settings-head">
       <span>Agent Configuration</span>
-      <button class="btn-secondary" id="btnCloseSettings" style="padding:3px 8px;font-size:11px;">Close</button>
+      <button class="btn-secondary" id="btnCloseSettings" style="padding:3px 10px;font-size:11px;">Close</button>
     </div>
     <div class="settings-body">
       <div class="field">
@@ -865,6 +1100,8 @@ export function buildSidebarHtml(nonce: string): string {
   const promptInput = document.getElementById("promptInput");
   const statusline = document.getElementById("statusline");
   const approvalHost = document.getElementById("approvalHost");
+  const sessionTitlePill = document.getElementById("sessionTitlePill");
+  const btnScrollBottom = document.getElementById("btnScrollBottom");
   const plusMenu = document.getElementById("plusMenu");
   const modelMenu = document.getElementById("modelMenu");
   const modelList = document.getElementById("modelList");
@@ -872,8 +1109,10 @@ export function buildSidebarHtml(nonce: string): string {
   const modelMenuProvider = document.getElementById("modelMenuProvider");
   const modelChipLabel = document.getElementById("modelChipLabel");
   const modeHint = document.getElementById("modeHint");
+  const modeQuickLabel = document.getElementById("modeQuickLabel");
   const btnPlus = document.getElementById("btnPlus");
   const btnModelQuick = document.getElementById("btnModelQuick");
+  const btnModeQuick = document.getElementById("btnModeQuick");
   const btnSend = document.getElementById("btnSend");
   const btnStop = document.getElementById("btnStop");
   const settingsPanel = document.getElementById("settingsPanel");
@@ -1020,11 +1259,23 @@ export function buildSidebarHtml(nonce: string): string {
     return html || renderInlineMd(clean);
   }
 
+  function updateScrollBottomBtn() {
+    if (!btnScrollBottom) return;
+    const dist = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+    btnScrollBottom.classList.toggle("visible", dist > 70);
+  }
+
   function scrollToBottomIfNear(force) {
     if (force || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120) {
       feed.scrollTop = feed.scrollHeight;
     }
+    updateScrollBottomBtn();
   }
+
+  feed.addEventListener("scroll", updateScrollBottomBtn);
+  btnScrollBottom.addEventListener("click", () => {
+    feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
+  });
 
   function appendMessage(role, label, text, extraHtml, hostEl) {
     removeEmptyState();
@@ -1040,6 +1291,30 @@ export function buildSidebarHtml(nonce: string): string {
     if (role === "assistant" && label !== "Error") {
       body.className = "md-body";
       body.innerHTML = renderMarkdownLite(text);
+    } else if (role === "user") {
+      const isLong = String(text).length > 220 || String(text).split(NL).length > 5;
+      body.className = "user-body" + (isLong ? " collapsed" : "");
+      body.textContent = text;
+      div.appendChild(body);
+      if (isLong) {
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "show-more-btn";
+        toggleBtn.innerHTML = "<span>Show more</span>" + ICONS.chevDown;
+        toggleBtn.addEventListener("click", () => {
+          const collapsed = body.classList.toggle("collapsed");
+          toggleBtn.innerHTML = "<span>" + (collapsed ? "Show more" : "Show less") + "</span>" + (collapsed ? ICONS.chevDown : ICONS.chevUp);
+        });
+        div.appendChild(toggleBtn);
+      }
+      if (extraHtml) {
+        const wrap = document.createElement("div");
+        wrap.innerHTML = extraHtml;
+        div.appendChild(wrap);
+      }
+      (hostEl || feed).appendChild(div);
+      scrollToBottomIfNear(true);
+      return;
     } else {
       body.textContent = text;
     }
@@ -1050,7 +1325,7 @@ export function buildSidebarHtml(nonce: string): string {
       div.appendChild(wrap);
     }
     (hostEl || feed).appendChild(div);
-    scrollToBottomIfNear(role === "user");
+    scrollToBottomIfNear(false);
   }
 
   function stopWorkingTimer() {
@@ -1072,7 +1347,7 @@ export function buildSidebarHtml(nonce: string): string {
     timeline.className = "timeline";
     const workingRow = document.createElement("div");
     workingRow.className = "working-row";
-    workingRow.innerHTML = ICONS.sparkle + "<span class='working-label'>Working for 0s</span>";
+    workingRow.innerHTML = ICONS.sparkle + "<span class='working-label'>Thinking · 0s</span>";
     const workingLabel = workingRow.querySelector(".working-label");
     root.appendChild(timeline);
     root.appendChild(workingRow);
@@ -1092,7 +1367,7 @@ export function buildSidebarHtml(nonce: string): string {
     workingTimer = setInterval(() => {
       if (!activeTurn || !activeTurn.workingLabel) return;
       const secs = Math.floor((Date.now() - activeTurn.startedAt) / 1000);
-      activeTurn.workingLabel.textContent = "Working for " + secs + "s";
+      activeTurn.workingLabel.textContent = "Working · " + secs + "s";
     }, 500);
     scrollToBottomIfNear(true);
   }
@@ -1105,12 +1380,13 @@ export function buildSidebarHtml(nonce: string): string {
     sparkle: svgIco("<path d='m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z'/>", "sparkle-spin"),
     edit: svgIco("<path d='M12 20h9'/><path d='M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'/>"),
     file: svgIco("<path d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z'/><path d='M14 2v6h6'/><path d='M8 13h8'/><path d='M8 17h5'/>"),
-    folder: svgIco("<path d='M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'/>"),
-    terminal: svgIco("<path d='m4 17 6-6-6-6'/><path d='M12 19h8'/>"),
+    folder: svgIco("<path d='m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z'/><path d='m22 12.5-9.17 4.16a2 2 0 0 1-1.66 0L2 12.5'/><path d='m22 17.5-9.17 4.16a2 2 0 0 1-1.66 0L2 17.5'/>"),
+    terminal: svgIco("<polyline points='16 18 22 12 16 6'/><polyline points='8 6 2 12 8 18'/>"),
     search: svgIco("<circle cx='11' cy='11' r='8'/><path d='m21 21-4.3-4.3'/>"),
     globe: svgIco("<circle cx='12' cy='12' r='10'/><path d='M2 12h20'/><path d='M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'/>"),
-    thought: svgIco("<path d='M9 18h6'/><path d='M10 22h4'/><path d='M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14'/>"),
     chevRight: svgIco("<path d='m9 18 6-6-6-6'/>"),
+    chevDown: svgIco("<path d='m6 9 6 6 6-6'/>"),
+    chevUp: svgIco("<path d='m18 15-6-6-6 6'/>"),
     gear: svgIco("<circle cx='12' cy='12' r='3'/><path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z'/>"),
     check: svgIco("<path d='M20 6 9 17l-5-5'/>"),
     circle: svgIco("<circle cx='12' cy='12' r='8'/>")
@@ -1121,40 +1397,40 @@ export function buildSidebarHtml(nonce: string): string {
     const targetRaw = String(a.path || a.query || a.url || ".");
     const shortTarget = targetRaw.split(/[/\\\\]/).pop() || targetRaw;
     if (toolName === "write_file") {
-      return { iconHtml: running ? ICONS.sparkle : ICONS.edit, verb: running ? "Writing file" : "Wrote file", target: shortTarget, isCmd: false, diffStats };
+      return { iconHtml: running ? ICONS.sparkle : ICONS.edit, verb: running ? "Writing" : "Wrote", target: shortTarget, isCmd: false, diffStats };
     }
     if (toolName === "edit_file") {
-      return { iconHtml: running ? ICONS.sparkle : ICONS.edit, verb: running ? "Editing file" : "Edited file", target: shortTarget, isCmd: false, diffStats };
+      return { iconHtml: running ? ICONS.sparkle : ICONS.edit, verb: running ? "Editing" : "Edited", target: shortTarget, isCmd: false, diffStats };
     }
     if (toolName === "read_file") {
-      return { iconHtml: ICONS.file, verb: running ? "Reading file" : "Read file", target: shortTarget, isCmd: false };
+      return { iconHtml: ICONS.file, verb: running ? "Reading" : "Read", target: shortTarget, isCmd: false };
     }
     if (toolName === "list_dir") {
-      return { iconHtml: ICONS.folder, verb: running ? "Listing dir" : "Listed dir", target: targetRaw || ".", isCmd: false };
+      return { iconHtml: ICONS.folder, verb: running ? "Listing" : "Listed", target: targetRaw || ".", isCmd: false };
     }
     if (toolName === "run_command") {
-      return { iconHtml: ICONS.terminal, verb: running ? "Running command" : "Ran command", target: String(a.command || ""), isCmd: true };
+      return { iconHtml: ICONS.terminal, verb: running ? "Running" : "Ran", target: String(a.command || ""), isCmd: true };
     }
     if (toolName === "web_search") {
-      return { iconHtml: ICONS.search, verb: running ? "Searching web" : "Searched web", target: String(a.query || ""), isCmd: false };
+      return { iconHtml: ICONS.search, verb: running ? "Searching for" : "Searched for", target: String(a.query || ""), isCmd: false };
     }
     if (toolName === "web_scrape") {
-      return { iconHtml: ICONS.globe, verb: running ? "Scraping URL" : "Scraped URL", target: String(a.url || ""), isCmd: false };
+      return { iconHtml: ICONS.globe, verb: running ? "Scraping" : "Scraped", target: String(a.url || ""), isCmd: false };
     }
     if (toolName === "browser_open") {
-      return { iconHtml: ICONS.globe, verb: running ? "Opening browser" : "Opened browser", target: String(a.url || ""), isCmd: false };
+      return { iconHtml: ICONS.globe, verb: running ? "Opening" : "Opened", target: String(a.url || ""), isCmd: false };
     }
     if (toolName === "browser_snapshot") {
-      return { iconHtml: ICONS.globe, verb: running ? "Snapshotting page" : "Snapshotted page", target: "accessibility tree", isCmd: false };
+      return { iconHtml: ICONS.globe, verb: running ? "Snapshotting" : "Snapshotted", target: "page tree", isCmd: false };
     }
     if (toolName === "browser_act") {
-      return { iconHtml: ICONS.globe, verb: running ? "Browser action" : "Ran browser action", target: String(a.ref || a.action || ""), isCmd: false };
+      return { iconHtml: ICONS.globe, verb: running ? "Acting on" : "Acted on", target: String(a.ref || a.action || ""), isCmd: false };
     }
     if (toolName === "browser_screenshot") {
-      return { iconHtml: ICONS.globe, verb: running ? "Capturing screenshot" : "Captured screenshot", target: "viewport", isCmd: false };
+      return { iconHtml: ICONS.globe, verb: running ? "Capturing" : "Captured", target: "screenshot", isCmd: false };
     }
     if (toolName === "browser_eval") {
-      return { iconHtml: ICONS.terminal, verb: running ? "Evaluating page JS" : "Evaluated page JS", target: String(a.js || "").slice(0, 40), isCmd: true };
+      return { iconHtml: ICONS.terminal, verb: running ? "Evaluating" : "Evaluated", target: String(a.js || "").slice(0, 40), isCmd: true };
     }
     return { iconHtml: ICONS.gear, verb: toolName, target: shortTarget, isCmd: false };
   }
@@ -1177,6 +1453,46 @@ export function buildSidebarHtml(nonce: string): string {
     return html;
   }
 
+  function formatApprovalPreview(toolName, args) {
+    const a = args || {};
+    const limitPreview = (str, maxLen) => {
+      const s = String(str ?? "");
+      if (s.length <= maxLen) return s;
+      return s.slice(0, maxLen) + NL + NL + "... [" + (s.length - maxLen) + " more chars omitted from preview]";
+    };
+    if (toolName === "write_file") {
+      const content = String(a.content ?? "");
+      const lines = content ? content.split(NL).length : 0;
+      return {
+        title: "Write " + (String(a.path || "file").split(/[/\\\\]/).pop() || "file"),
+        meta: lines + " lines",
+        body: "Path: " + String(a.path || "") + NL + "---" + NL + limitPreview(content, 6000)
+      };
+    }
+    if (toolName === "edit_file") {
+      const editsText = Array.isArray(a.edits)
+        ? a.edits.map((e, i) => "#" + (i + 1) + " - " + String(e.target || "") + NL + "  + " + String(e.replacement || "")).join(NL + NL)
+        : ("- " + String(a.target || "") + NL + NL + "+ " + String(a.replacement || ""));
+      return {
+        title: "Edit " + (String(a.path || "file").split(/[/\\\\]/).pop() || "file"),
+        meta: "",
+        body: "Path: " + String(a.path || "") + NL + "---" + NL + limitPreview(editsText, 6000)
+      };
+    }
+    if (toolName === "run_command") {
+      return {
+        title: "Run command",
+        meta: a.cwd ? String(a.cwd) : "",
+        body: "$ " + String(a.command || "")
+      };
+    }
+    return {
+      title: "Approve " + String(toolName || "action"),
+      meta: "",
+      body: limitPreview(JSON.stringify(a, null, 2), 6000)
+    };
+  }
+
   function handleTimelineEvent(ev) {
     if (!activeTurn) startActiveTurn();
     if (ev.kind === "thought") {
@@ -1184,7 +1500,7 @@ export function buildSidebarHtml(nonce: string): string {
       det.className = "thought-item";
       const sum = document.createElement("summary");
       sum.innerHTML =
-        "<span class='chip-icon'>" + ICONS.thought + "</span><span class='thought-label'>Thought (step " + ev.step + ") (" + ev.durationSec + "s)</span>" +
+        "<span class='thought-label'>Thought for " + ev.durationSec + "s</span>" +
         "<span class='thought-chev'>" + ICONS.chevRight + "</span>";
       det.appendChild(sum);
       if (ev.preview) {
@@ -1199,8 +1515,14 @@ export function buildSidebarHtml(nonce: string): string {
         const total = activeTurn.thoughts.length;
         activeTurn.thoughts.forEach((t, idx) => {
           const lbl = t.el.querySelector(".thought-label");
-          if (lbl) lbl.textContent = "Thought (step " + (idx + 1) + " of " + total + ") (" + t.secs + "s)";
+          if (lbl) lbl.textContent = "Thought (" + (idx + 1) + "/" + total + ") · " + t.secs + "s";
         });
+      }
+      if (ev.preview && ev.preview.length <= 420) {
+        const narr = document.createElement("div");
+        narr.className = "step-narration md-body";
+        narr.innerHTML = renderMarkdownLite(ev.preview);
+        activeTurn.timeline.appendChild(narr);
       }
       const stem = document.createElement("div");
       stem.className = "timeline-stem";
@@ -1212,14 +1534,6 @@ export function buildSidebarHtml(nonce: string): string {
       if (!box) {
         box = document.createElement("div");
         box.className = "task-checklist";
-        box.style.display = "flex";
-        box.style.flexDirection = "column";
-        box.style.gap = "4px";
-        box.style.padding = "7px 10px";
-        box.style.borderRadius = "8px";
-        box.style.border = "1px solid var(--border)";
-        box.style.background = "var(--surface)";
-        box.style.fontSize = "11.5px";
         activeTurn.timeline.appendChild(box);
       }
       box.innerHTML = "";
@@ -1234,15 +1548,15 @@ export function buildSidebarHtml(nonce: string): string {
           iconSpan.style.color = "#22c55e";
           iconSpan.innerHTML = ICONS.check;
         } else if (t.status === "in_progress") {
-          iconSpan.style.color = "#8b5cf6";
+          iconSpan.style.color = "#1d9bf0";
           iconSpan.innerHTML = ICONS.sparkle;
         } else {
-          iconSpan.style.opacity = "0.5";
+          iconSpan.style.opacity = "0.45";
           iconSpan.innerHTML = ICONS.circle;
         }
         const lbl = document.createElement("span");
         lbl.textContent = String(t.title || "");
-        if (t.status === "completed") lbl.style.opacity = "0.7";
+        if (t.status === "completed") lbl.style.opacity = "0.68";
         else if (t.status === "in_progress") lbl.style.fontWeight = "600";
         row.appendChild(iconSpan);
         row.appendChild(lbl);
@@ -1284,9 +1598,10 @@ export function buildSidebarHtml(nonce: string): string {
 
   function autoResize() {
     promptInput.style.height = "24px";
-    const nextH = Math.min(120, promptInput.scrollHeight);
+    const nextH = Math.min(136, promptInput.scrollHeight);
     promptInput.style.height = nextH + "px";
-    promptInput.style.overflowY = promptInput.scrollHeight > 120 ? "auto" : "hidden";
+    promptInput.style.overflowY = promptInput.scrollHeight > 136 ? "auto" : "hidden";
+    btnSend.classList.toggle("ready", promptInput.value.trim().length > 0);
   }
 
   function submitPrompt() {
@@ -1294,6 +1609,11 @@ export function buildSidebarHtml(nonce: string): string {
     if (!text) return;
     plusMenu.classList.remove("open");
     modelMenu.classList.remove("open");
+    if (sessionTitlePill && (!sessionTitlePill.dataset.locked || sessionTitlePill.dataset.locked === "0")) {
+      const compactTitle = text.split(NL).join(" ").trim().slice(0, 42);
+      sessionTitlePill.textContent = compactTitle + (text.length > 42 ? "..." : "");
+      sessionTitlePill.dataset.locked = "1";
+    }
     appendMessage("user", "", text);
     startActiveTurn();
     promptInput.value = "";
@@ -1435,6 +1755,13 @@ export function buildSidebarHtml(nonce: string): string {
     }
   });
   btnStop.addEventListener("click", () => vscode.postMessage({ type: "cancelTurn" }));
+  document.getElementById("btnTopSettings").addEventListener("click", openSettings);
+  document.getElementById("btnTopNew").addEventListener("click", () => {
+    plusMenu.classList.remove("open");
+    modelMenu.classList.remove("open");
+    resetChatFeed();
+    vscode.postMessage({ type: "newSession" });
+  });
 
   btnPlus.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1451,6 +1778,13 @@ export function buildSidebarHtml(nonce: string): string {
       modelFilterInput.value = "";
       requestEndpointModels(false);
     }
+  });
+
+  btnModeQuick.addEventListener("click", (e) => {
+    e.stopPropagation();
+    plusMenu.classList.remove("open");
+    modelMenu.classList.remove("open");
+    vscode.postMessage({ type: "cycleMode" });
   });
 
   modelFilterInput.addEventListener("input", renderModelMenu);
@@ -1476,7 +1810,7 @@ export function buildSidebarHtml(nonce: string): string {
   });
 
   document.addEventListener("click", (e) => {
-    if (!plusMenu.contains(e.target) && e.target !== btnPlus) {
+    if (!plusMenu.contains(e.target) && !btnPlus.contains(e.target)) {
       plusMenu.classList.remove("open");
     }
     if (!modelMenu.contains(e.target) && !btnModelQuick.contains(e.target)) {
@@ -1511,9 +1845,14 @@ export function buildSidebarHtml(nonce: string): string {
     feed.innerHTML =
       '<div class="empty-state" id="emptyState">' +
         '<div class="empty-title">What are we building today?</div>' +
-        '<div class="empty-sub">Press Enter to send · Shift+Enter for new line</div>' +
+        '<div class="empty-sub">Enter to send · Shift+Enter for new line</div>' +
       '</div>';
+    if (sessionTitlePill) {
+      sessionTitlePill.textContent = "FrontierAgent";
+      sessionTitlePill.dataset.locked = "0";
+    }
     statusline.textContent = "";
+    updateScrollBottomBtn();
   }
 
   cfgProvider.addEventListener("change", () => {
@@ -1635,7 +1974,9 @@ export function buildSidebarHtml(nonce: string): string {
       currentModel = msg.model || DEFAULT_MODELS[currentProvider] || "gemini-2.5-flash";
       const shortModel = currentModel.replace(/-latest$/, "");
       modelChipLabel.textContent = shortModel;
-      if (modeHint) modeHint.textContent = String(msg.mode || "safe").toUpperCase();
+      const modeVal = String(msg.mode || "safe");
+      if (modeHint) modeHint.textContent = modeVal.toUpperCase();
+      if (modeQuickLabel) modeQuickLabel.textContent = modeVal.charAt(0).toUpperCase() + modeVal.slice(1).toLowerCase();
       if (modelMenu.classList.contains("open")) renderModelMenu();
     } else if (msg.type === "modelsList") {
       modelsLoading = false;
@@ -1675,17 +2016,29 @@ export function buildSidebarHtml(nonce: string): string {
     } else if (msg.type === "toolTrace") {
       statusline.textContent = msg.trace.toolName + (msg.trace.success ? " · ok" : " · failed");
     } else if (msg.type === "approvalRequest") {
+      const prevInfo = formatApprovalPreview(msg.toolName, msg.args);
       const box = document.createElement("div");
       box.className = "approval";
       box.innerHTML =
-        "<div><strong>Approve " + escapeHtml(msg.toolName) + "</strong></div>" +
-        "<pre style='margin:4px 0;font-size:11px;white-space:pre-wrap;'>" + escapeHtml(JSON.stringify(msg.args, null, 2)) + "</pre>" +
+        "<div class='approval-head'>" +
+          "<span class='approval-title'>" + escapeHtml(prevInfo.title) + "</span>" +
+          "<span class='approval-meta'>" +
+            (prevInfo.meta ? "<span>" + escapeHtml(prevInfo.meta) + "</span>" : "") +
+            "<button type='button' class='mini-icon-btn' id='approveExpandBtn'>Expand</button>" +
+          "</span>" +
+        "</div>" +
+        "<pre class='approval-preview'>" + escapeHtml(prevInfo.body) + "</pre>" +
         "<div class='approval-actions'>" +
-          "<button class='btn-primary' id='approveYes'>Approve</button>" +
-          "<button class='btn-secondary' id='approveNo'>Reject</button>" +
+          "<button type='button' class='btn-secondary' id='approveNo'>Reject</button>" +
+          "<button type='button' class='btn-primary' id='approveYes'>Approve</button>" +
         "</div>";
       approvalHost.innerHTML = "";
       approvalHost.appendChild(box);
+      const expBtn = box.querySelector("#approveExpandBtn");
+      expBtn.addEventListener("click", () => {
+        const exp = box.classList.toggle("expanded");
+        expBtn.textContent = exp ? "Compact" : "Expand";
+      });
       box.querySelector("#approveYes").addEventListener("click", () => {
         approvalHost.innerHTML = "";
         vscode.postMessage({ type: "approvalResponse", id: msg.id, approved: true });
@@ -1697,10 +2050,10 @@ export function buildSidebarHtml(nonce: string): string {
     } else if (msg.type === "askUserRequest") {
       if (!activeTurn) startActiveTurn();
       const card = document.createElement("div");
-      card.style.padding = "9px 11px";
-      card.style.borderRadius = "9px";
-      card.style.border = "1px solid rgba(139, 92, 246, 0.4)";
-      card.style.background = "rgba(139, 92, 246, 0.08)";
+      card.style.padding = "10px 12px";
+      card.style.borderRadius = "12px";
+      card.style.border = "1px solid rgba(29, 155, 240, 0.42)";
+      card.style.background = "rgba(29, 155, 240, 0.08)";
       card.style.display = "flex";
       card.style.flexDirection = "column";
       card.style.gap = "7px";
@@ -1744,14 +2097,14 @@ export function buildSidebarHtml(nonce: string): string {
         inp.style.flex = "1";
         inp.style.fontSize = "11.5px";
         inp.style.padding = "4px 8px";
-        inp.style.borderRadius = "6px";
+        inp.style.borderRadius = "8px";
         inp.style.border = "1px solid var(--border)";
         inp.style.background = "var(--vscode-input-background)";
         inp.style.color = "var(--vscode-foreground)";
         const sendBtn = document.createElement("button");
         sendBtn.type = "button";
         sendBtn.className = "btn-primary";
-        sendBtn.style.padding = "4px 10px";
+        sendBtn.style.padding = "4px 12px";
         sendBtn.style.fontSize = "11.5px";
         sendBtn.textContent = "Submit";
         sendBtn.addEventListener("click", () => {
