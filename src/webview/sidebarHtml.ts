@@ -43,32 +43,13 @@ export function buildSidebarHtml(nonce: string): string {
   .topbar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    justify-content: center;
     padding: 8px 12px 6px;
     flex-shrink: 0;
   }
-  .topbar-btn {
-    width: 28px;
-    height: 28px;
-    flex: 0 0 28px;
-    border-radius: 50%;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--muted);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-  .topbar-btn:hover {
-    background: var(--surface-hover);
-    color: var(--vscode-foreground, #ffffff);
-  }
   .session-pill {
     flex: 0 1 auto;
-    max-width: calc(100% - 76px);
+    max-width: 90%;
     padding: 5px 13px;
     border-radius: 999px;
     border: 1px solid var(--border);
@@ -908,13 +889,7 @@ export function buildSidebarHtml(nonce: string): string {
 </head>
 <body>
   <div class="topbar">
-    <button class="topbar-btn" id="btnTopNew" title="New session">
-      <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-    </button>
     <div class="session-pill" id="sessionTitlePill">FrontierAgent</div>
-    <button class="topbar-btn" id="btnTopSettings" title="Agent Configuration">
-      <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-    </button>
   </div>
 
   <div class="feed" id="feed">
@@ -1755,13 +1730,6 @@ export function buildSidebarHtml(nonce: string): string {
     }
   });
   btnStop.addEventListener("click", () => vscode.postMessage({ type: "cancelTurn" }));
-  document.getElementById("btnTopSettings").addEventListener("click", openSettings);
-  document.getElementById("btnTopNew").addEventListener("click", () => {
-    plusMenu.classList.remove("open");
-    modelMenu.classList.remove("open");
-    resetChatFeed();
-    vscode.postMessage({ type: "newSession" });
-  });
 
   btnPlus.addEventListener("click", (e) => {
     e.stopPropagation();
