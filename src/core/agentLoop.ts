@@ -5,6 +5,7 @@ import { AgentCircuitBreaker } from "./circuit.js";
 import { GroundAuditResult, GroundVerifier } from "./grounding.js";
 import { McpClientManager, McpImageAttachment } from "./mcp.js";
 import {
+  ChatImage,
   ChatMessage,
   inferModelContextLimit,
   ModelClient,
@@ -282,6 +283,7 @@ export interface TurnCallbacks {
   onPostEditDiagnostics?: (filePath: string) => Promise<string | undefined>;
   editorContext?: string;
   contextLength?: number;
+  images?: ChatImage[];
 }
 
 function computeDiffStats(toolName: string, args: Record<string, unknown>): DiffStats | undefined {
@@ -417,7 +419,12 @@ export class FrontierAgentEngine {
       });
     }
 
-    this.messages.push({ role: "user", content: userPrompt });
+    const attachedImgs = Array.isArray(callbacks.images) ? callbacks.images.filter((i) => i && i.data && i.mimeType) : [];
+    this.messages.push({
+      role: "user",
+      content: userPrompt || `Analyze the ${attachedImgs.length || 1} attached image(s).`,
+      ...(attachedImgs.length > 0 ? { images: attachedImgs } : {}),
+    });
     const turnEvidence: string[] = [...this.evidenceChunks];
     if (callbacks.editorContext) {
       turnEvidence.push(callbacks.editorContext);

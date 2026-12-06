@@ -10,7 +10,7 @@ import {
   saveMcpServerConfig,
   setMcpServerDisabled,
 } from "../core/mcp.js";
-import { DEFAULT_MODELS, inferModelContextLimit, ModelClient, ProviderName } from "../core/providers.js";
+import { ChatImage, DEFAULT_MODELS, inferModelContextLimit, ModelClient, ProviderName } from "../core/providers.js";
 import { CliConfigFallback, readCliConfigFallback } from "../core/sharedFrontier.js";
 import { buildSidebarHtml } from "./sidebarHtml.js";
 
@@ -73,9 +73,21 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         case "selectModel":
           await this.handleSelectModel(String(msg.model ?? ""));
           break;
-        case "runPrompt":
-          await this.handlePrompt(String(msg.prompt ?? ""));
+        case "runPrompt": {
+          const rawImages = Array.isArray(msg.images) ? msg.images : [];
+          const images: ChatImage[] = rawImages
+            .filter(
+              (item: unknown): item is ChatImage =>
+                Boolean(item) &&
+                typeof (item as ChatImage).mimeType === "string" &&
+                (item as ChatImage).mimeType.startsWith("image/") &&
+                typeof (item as ChatImage).data === "string" &&
+                (item as ChatImage).data.length > 0,
+            )
+            .slice(0, 12);
+          await this.handlePrompt(String(msg.prompt ?? ""), images);
           break;
+        }
         case "cancelTurn":
           this.abortController?.abort();
           break;
@@ -534,8 +546,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     return `[LSP Diagnostics for ${rel} (${errCount} errors, ${warnCount} warnings)]\n${formatted.join("\n")}`;
   }
 
-  private async handlePrompt(prompt: string): Promise<void> {
-    if (!prompt.trim()) return;
+  private async handlePrompt(prompt: string, images: ChatImage[] = []): Promise<void> {
+    if (!prompt.trim() && images.length === 0) return;
     this.abortController = new AbortController();
 
     const eff = this.resolveEffectiveSettings();
@@ -557,6 +569,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         {
           editorContext,
           contextLength,
+          images: images.length > 0 ? images : undefined,
           onPostEditDiagnostics: (filePath) => this.getPostEditDiagnostics(filePath),
           onAskUser: (question, options, allowCustom) =>
             new Promise<string>((resolve) => {

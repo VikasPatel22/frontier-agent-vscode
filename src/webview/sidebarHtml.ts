@@ -5,7 +5,7 @@ export function buildSidebarHtml(nonce: string): string {
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src data: blob:;" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FrontierAgent</title>
 <style>
@@ -139,6 +139,134 @@ export function buildSidebarHtml(nonce: string): string {
     text-align: left;
   }
   .show-more-btn:hover { color: var(--vscode-foreground); }
+
+  /* WhatsApp-style multi-image grid inside user bubbles */
+  .msg-media-grid {
+    display: grid;
+    gap: 3px;
+    border-radius: 11px;
+    overflow: hidden;
+    margin-bottom: 6px;
+    width: 100%;
+    max-width: 240px;
+  }
+  .msg-media-grid:last-child { margin-bottom: 0; }
+  .msg-media-grid[data-count="1"] { grid-template-columns: 1fr; }
+  .msg-media-grid[data-count="2"],
+  .msg-media-grid[data-count="3"],
+  .msg-media-grid[data-count="4"],
+  .msg-media-grid[data-count="many"] { grid-template-columns: 1fr 1fr; }
+  .msg-media-tile {
+    position: relative;
+    overflow: hidden;
+    background: rgba(0, 0, 0, 0.25);
+    cursor: pointer;
+    aspect-ratio: 1 / 1;
+    border: none;
+    padding: 0;
+    display: block;
+    width: 100%;
+  }
+  .msg-media-grid[data-count="1"] .msg-media-tile {
+    aspect-ratio: auto;
+    max-height: 220px;
+  }
+  .msg-media-grid[data-count="3"] .msg-media-tile:nth-child(3) {
+    grid-column: span 2;
+    aspect-ratio: 2 / 1;
+  }
+  .msg-media-tile img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.16s ease;
+  }
+  .msg-media-tile:hover img { transform: scale(1.03); }
+  .msg-media-more {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.56);
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Composer pending thumbnails strip */
+  .pending-images-strip {
+    display: none;
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 2px 2px 4px;
+  }
+  .pending-images-strip.has-items { display: flex; }
+  .pending-thumb {
+    position: relative;
+    width: 50px;
+    height: 50px;
+    flex: 0 0 50px;
+    border-radius: 9px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: rgba(0, 0, 0, 0.3);
+  }
+  .pending-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .pending-thumb-remove {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(0, 0, 0, 0.72);
+    color: #ffffff;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .pending-thumb-remove:hover { background: rgba(239, 68, 68, 0.9); }
+
+  /* Fullscreen Lightbox overlay */
+  .img-lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: rgba(0, 0, 0, 0.88);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    gap: 10px;
+  }
+  .img-lightbox.open { display: flex; }
+  .img-lightbox img {
+    max-width: 100%;
+    max-height: calc(100% - 52px);
+    object-fit: contain;
+    border-radius: 10px;
+  }
+  .img-lightbox-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #e4e4e7;
+    font-size: 12px;
+  }
 
   .msg.assistant {
     padding: 2px 0 4px;
@@ -943,6 +1071,7 @@ export function buildSidebarHtml(nonce: string): string {
     </button>
 
     <div class="plus-menu" id="plusMenu">
+      <button class="menu-item" id="actAttachImg"><span>Attach image(s)</span><span class="hint">img</span></button>
       <button class="menu-item" id="actSelection"><span>Attach editor selection</span><span class="hint">@sel</span></button>
       <button class="menu-item" id="actSearch"><span>Free web search</span><span class="hint">web</span></button>
       <button class="menu-item" id="actMode"><span>Cycle autonomy mode</span><span class="hint" id="modeHint">SAFE</span></button>
@@ -969,8 +1098,10 @@ export function buildSidebarHtml(nonce: string): string {
       </div>
     </div>
 
-    <div class="composer-box">
-      <textarea id="promptInput" rows="1" placeholder="Ask anything..."></textarea>
+    <div class="composer-box" id="composerBox">
+      <input type="file" id="imgFileInput" accept="image/*" multiple style="display:none;" />
+      <div class="pending-images-strip" id="pendingImagesStrip"></div>
+      <textarea id="promptInput" rows="1" placeholder="Ask anything or paste images..."></textarea>
       <div class="composer-toolbar">
         <div class="composer-left">
           <button class="icon-circle btn-plus" id="btnPlus" title="Actions & Settings">
@@ -1104,6 +1235,16 @@ export function buildSidebarHtml(nonce: string): string {
     </div>
   </div>
 
+  <div class="img-lightbox" id="imgLightbox">
+    <img id="imgLightboxImg" alt="Preview" />
+    <div class="img-lightbox-bar">
+      <button type="button" class="btn-secondary" id="btnLbPrev">Prev</button>
+      <span id="imgLightboxCount">1 / 1</span>
+      <button type="button" class="btn-secondary" id="btnLbNext">Next</button>
+      <button type="button" class="btn-primary" id="btnLbClose">Close</button>
+    </div>
+  </div>
+
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
   const feed = document.getElementById("feed");
@@ -1158,6 +1299,15 @@ export function buildSidebarHtml(nonce: string): string {
   let activeTurn = null;
   let workingTimer = null;
   const activeTypewriters = new Set();
+  const pendingImagesStrip = document.getElementById("pendingImagesStrip");
+  const composerBox = document.getElementById("composerBox");
+  const imgFileInput = document.getElementById("imgFileInput");
+  const imgLightbox = document.getElementById("imgLightbox");
+  const imgLightboxImg = document.getElementById("imgLightboxImg");
+  const imgLightboxCount = document.getElementById("imgLightboxCount");
+  let pendingImages = [];
+  let lightboxImages = [];
+  let lightboxIndex = 0;
   let savedKeyMap = {};
   let availableModels = [];
   let modelContextMap = {};
@@ -1320,7 +1470,7 @@ export function buildSidebarHtml(nonce: string): string {
     activeTypewriters.add(timer);
   }
 
-  function appendMessage(role, label, text, extraHtml, hostEl) {
+  function appendMessage(role, label, text, extraHtml, hostEl, images) {
     removeEmptyState();
     const div = document.createElement("div");
     div.className = "msg " + role + (label === "Error" ? " err-msg" : "");
@@ -1345,20 +1495,47 @@ export function buildSidebarHtml(nonce: string): string {
       });
       return;
     } else if (role === "user") {
-      const isLong = String(text).length > 220 || String(text).split(NL).length > 5;
-      body.className = "user-body" + (isLong ? " collapsed" : "");
-      body.textContent = text;
-      div.appendChild(body);
-      if (isLong) {
-        const toggleBtn = document.createElement("button");
-        toggleBtn.type = "button";
-        toggleBtn.className = "show-more-btn";
-        toggleBtn.innerHTML = "<span>Show more</span>" + ICONS.chevDown;
-        toggleBtn.addEventListener("click", () => {
-          const collapsed = body.classList.toggle("collapsed");
-          toggleBtn.innerHTML = "<span>" + (collapsed ? "Show more" : "Show less") + "</span>" + (collapsed ? ICONS.chevDown : ICONS.chevUp);
+      const imgs = Array.isArray(images) ? images : [];
+      if (imgs.length > 0) {
+        const grid = document.createElement("div");
+        grid.className = "msg-media-grid";
+        grid.setAttribute("data-count", imgs.length > 4 ? "many" : String(imgs.length));
+        const shown = imgs.slice(0, 4);
+        shown.forEach((img, idx) => {
+          const tile = document.createElement("button");
+          tile.type = "button";
+          tile.className = "msg-media-tile";
+          const imgEl = document.createElement("img");
+          imgEl.src = img.dataUrl;
+          imgEl.alt = img.name || ("image " + (idx + 1));
+          tile.appendChild(imgEl);
+          if (idx === 3 && imgs.length > 4) {
+            const more = document.createElement("div");
+            more.className = "msg-media-more";
+            more.textContent = "+" + (imgs.length - 4);
+            tile.appendChild(more);
+          }
+          tile.addEventListener("click", () => openLightbox(imgs, idx));
+          grid.appendChild(tile);
         });
-        div.appendChild(toggleBtn);
+        div.appendChild(grid);
+      }
+      if (text) {
+        const isLong = String(text).length > 220 || String(text).split(NL).length > 5;
+        body.className = "user-body" + (isLong ? " collapsed" : "");
+        body.textContent = text;
+        div.appendChild(body);
+        if (isLong) {
+          const toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "show-more-btn";
+          toggleBtn.innerHTML = "<span>Show more</span>" + ICONS.chevDown;
+          toggleBtn.addEventListener("click", () => {
+            const collapsed = body.classList.toggle("collapsed");
+            toggleBtn.innerHTML = "<span>" + (collapsed ? "Show more" : "Show less") + "</span>" + (collapsed ? ICONS.chevDown : ICONS.chevUp);
+          });
+          div.appendChild(toggleBtn);
+        }
       }
       if (extraHtml) {
         const wrap = document.createElement("div");
@@ -1651,31 +1828,101 @@ export function buildSidebarHtml(nonce: string): string {
     }
   }
 
+  function openLightbox(imgs, startIdx) {
+    lightboxImages = imgs || [];
+    if (lightboxImages.length === 0) return;
+    lightboxIndex = Math.max(0, Math.min(startIdx || 0, lightboxImages.length - 1));
+    renderLightbox();
+    imgLightbox.classList.add("open");
+  }
+
+  function renderLightbox() {
+    const item = lightboxImages[lightboxIndex];
+    if (!item) return;
+    imgLightboxImg.src = item.dataUrl;
+    imgLightboxCount.textContent = (lightboxIndex + 1) + " / " + lightboxImages.length;
+  }
+
+  function renderPendingImages() {
+    if (!pendingImagesStrip) return;
+    pendingImagesStrip.innerHTML = "";
+    pendingImagesStrip.classList.toggle("has-items", pendingImages.length > 0);
+    pendingImages.forEach((img, idx) => {
+      const wrap = document.createElement("div");
+      wrap.className = "pending-thumb";
+      const el = document.createElement("img");
+      el.src = img.dataUrl;
+      el.alt = img.name || "pasted image";
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "pending-thumb-remove";
+      rm.textContent = "x";
+      rm.title = "Remove image";
+      rm.addEventListener("click", () => {
+        pendingImages.splice(idx, 1);
+        renderPendingImages();
+        autoResize();
+      });
+      wrap.appendChild(el);
+      wrap.appendChild(rm);
+      pendingImagesStrip.appendChild(wrap);
+    });
+    btnSend.classList.toggle("ready", promptInput.value.trim().length > 0 || pendingImages.length > 0);
+  }
+
+  function ingestImageFiles(fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && String(f.type || "").startsWith("image/"));
+    if (files.length === 0) return false;
+    files.forEach((file) => {
+      if (pendingImages.length >= 12) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || "");
+        const comma = dataUrl.indexOf(",");
+        if (comma === -1) return;
+        const b64 = dataUrl.slice(comma + 1);
+        const mime = file.type || "image/png";
+        pendingImages.push({ mimeType: mime, data: b64, dataUrl, name: file.name || "image.png" });
+        renderPendingImages();
+      };
+      reader.readAsDataURL(file);
+    });
+    return true;
+  }
+
   function autoResize() {
     promptInput.style.height = "24px";
     const nextH = Math.min(136, promptInput.scrollHeight);
     promptInput.style.height = nextH + "px";
     promptInput.style.overflowY = promptInput.scrollHeight > 136 ? "auto" : "hidden";
-    btnSend.classList.toggle("ready", promptInput.value.trim().length > 0);
+    btnSend.classList.toggle("ready", promptInput.value.trim().length > 0 || pendingImages.length > 0);
   }
 
   function submitPrompt() {
     const text = promptInput.value.trim();
-    if (!text) return;
+    const imgs = pendingImages.slice();
+    if (!text && imgs.length === 0) return;
     plusMenu.classList.remove("open");
     modelMenu.classList.remove("open");
     if (sessionTitlePill && (!sessionTitlePill.dataset.locked || sessionTitlePill.dataset.locked === "0")) {
-      const compactTitle = text.split(NL).join(" ").trim().slice(0, 42);
-      sessionTitlePill.textContent = compactTitle + (text.length > 42 ? "..." : "");
+      const rawLabel = text || (imgs.length + " image(s)");
+      const compactTitle = rawLabel.split(NL).join(" ").trim().slice(0, 42);
+      sessionTitlePill.textContent = compactTitle + (rawLabel.length > 42 ? "..." : "");
       sessionTitlePill.dataset.locked = "1";
     }
-    appendMessage("user", "", text);
+    appendMessage("user", "", text, "", feed, imgs);
     startActiveTurn();
     promptInput.value = "";
+    pendingImages = [];
+    renderPendingImages();
     autoResize();
     btnSend.style.display = "none";
     btnStop.style.display = "inline-flex";
-    vscode.postMessage({ type: "runPrompt", prompt: text });
+    vscode.postMessage({
+      type: "runPrompt",
+      prompt: text,
+      images: imgs.map((i) => ({ mimeType: i.mimeType, data: i.data }))
+    });
   }
 
   function openSettings() {
@@ -1803,6 +2050,62 @@ export function buildSidebarHtml(nonce: string): string {
 
   btnSend.addEventListener("click", submitPrompt);
   promptInput.addEventListener("input", autoResize);
+  promptInput.addEventListener("paste", (e) => {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    const files = [];
+    if (dt.items) {
+      Array.from(dt.items).forEach((it) => {
+        if (it.kind === "file" && String(it.type || "").startsWith("image/")) {
+          const f = it.getAsFile();
+          if (f) files.push(f);
+        }
+      });
+    } else if (dt.files) {
+      files.push(...Array.from(dt.files));
+    }
+    if (files.length > 0 && ingestImageFiles(files)) {
+      e.preventDefault();
+    }
+  });
+  composerBox.addEventListener("dragover", (e) => {
+    e.preventDefault();
+  });
+  composerBox.addEventListener("drop", (e) => {
+    e.preventDefault();
+    if (e.dataTransfer && e.dataTransfer.files) {
+      ingestImageFiles(e.dataTransfer.files);
+    }
+  });
+  imgFileInput.addEventListener("change", () => {
+    if (imgFileInput.files) ingestImageFiles(imgFileInput.files);
+    imgFileInput.value = "";
+  });
+  document.getElementById("btnLbClose").addEventListener("click", () => imgLightbox.classList.remove("open"));
+  document.getElementById("btnLbPrev").addEventListener("click", () => {
+    if (lightboxImages.length > 0) {
+      lightboxIndex = (lightboxIndex - 1 + lightboxImages.length) % lightboxImages.length;
+      renderLightbox();
+    }
+  });
+  document.getElementById("btnLbNext").addEventListener("click", () => {
+    if (lightboxImages.length > 0) {
+      lightboxIndex = (lightboxIndex + 1) % lightboxImages.length;
+      renderLightbox();
+    }
+  });
+  imgLightbox.addEventListener("click", (e) => {
+    if (e.target === imgLightbox) imgLightbox.classList.remove("open");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && imgLightbox.classList.contains("open")) {
+      imgLightbox.classList.remove("open");
+    }
+  });
+  document.getElementById("actAttachImg").addEventListener("click", () => {
+    plusMenu.classList.remove("open");
+    imgFileInput.click();
+  });
   promptInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -1892,6 +2195,9 @@ export function buildSidebarHtml(nonce: string): string {
   function resetChatFeed() {
     activeTypewriters.forEach((t) => clearInterval(t));
     activeTypewriters.clear();
+    pendingImages = [];
+    renderPendingImages();
+    imgLightbox.classList.remove("open");
     feed.innerHTML =
       '<div class="empty-state" id="emptyState">' +
         '<div class="empty-title">What are we building today?</div>' +
