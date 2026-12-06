@@ -215,9 +215,27 @@ export class WorkspaceSandbox {
     return entries;
   }
 
-  runCommand(command: string, timeoutMs = 20000): CommandOutput {
+  runCommand(command: string, timeoutMs = 20000, cwd?: string): CommandOutput {
+    let effectiveCwd = this.rootDir;
+    if (cwd && cwd.trim()) {
+      effectiveCwd = path.isAbsolute(cwd) ? path.resolve(cwd) : path.resolve(this.rootDir, cwd);
+      if (!isWithinRoot(effectiveCwd, this.rootDir)) {
+        return {
+          success: false,
+          exitCode: 1,
+          output: `Security violation: Directory '${cwd}' resolves outside workspace root '${this.rootDir}'.`,
+        };
+      }
+      if (!fs.existsSync(effectiveCwd) || !fs.statSync(effectiveCwd).isDirectory()) {
+        return {
+          success: false,
+          exitCode: 1,
+          output: `Directory not found inside workspace: '${cwd}'.`,
+        };
+      }
+    }
     const res = spawnSync(command, {
-      cwd: this.rootDir,
+      cwd: effectiveCwd,
       shell: true,
       encoding: "utf8",
       timeout: timeoutMs,

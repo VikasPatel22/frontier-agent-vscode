@@ -75,10 +75,13 @@ export const AGENT_TOOLS: ToolDefinition[] = [
   },
   {
     name: "run_command",
-    description: "Execute a shell command in the workspace root.",
+    description: "Execute a shell command in the workspace root (or a validated relative subdirectory via cwd).",
     parameters: {
       type: "object",
-      properties: { command: { type: "string" } },
+      properties: {
+        command: { type: "string" },
+        cwd: { type: "string", description: "Optional relative subdirectory within workspace root." },
+      },
       required: ["command"],
     },
   },
@@ -279,8 +282,13 @@ export interface FrontierEngineOptions {
   enableLoopGovernor?: boolean;
 }
 
+const RUNTIME_OS_HINT =
+  process.platform === "win32"
+    ? "OS=Windows (run_command uses shell; pass `cwd=\"subdir\"` for subdirectories; in PowerShell use `;` instead of bash `&&`)."
+    : `OS=${process.platform} (run_command uses POSIX sh; pass \`cwd="subdir"\` for subdirectories).`;
+
 const BASE_SYSTEM_PROMPT =
-  "You are FrontierAgent inside VS Code. Each turn may include live [VS Code Editor Context] with the active open file, cursor/selection, open tabs, and workspace root—use it directly. Route by intent: (1) Direct Answer Mode (questions, explanations, code reviews, single lookups): reply crisply in text/code, do NOT call update_tasks, do NOT create files, and do NOT emit a Completion Walkthrough; (2) Clarification: call ask_user with 2-4 concrete options only when a build/refactor/destructive action has genuine ambiguity; (3) Task Execution Mode (multi-file builds, refactors, debugging, or 3+ sequential tool calls): track progress with update_tasks and end with a concise Completion Walkthrough (Summary, Changes Made with +added -removed, Verification). Always read files before editing, apply minimal diffs with edit_file, verify edits with run_command, and never fabricate file contents or test outputs.";
+  `You are FrontierAgent inside VS Code. Runtime: ${RUNTIME_OS_HINT} Each turn may include live [VS Code Editor Context] with the active open file, cursor/selection, open tabs, and workspace root—use it directly. Route by intent: (1) Direct Answer Mode (questions, explanations, code reviews, single lookups): reply crisply in text/code, do NOT call update_tasks, do NOT create files, and do NOT emit a Completion Walkthrough; (2) Clarification: call ask_user with 2-4 concrete options only when a build/refactor/destructive action has genuine ambiguity; (3) Task Execution Mode (multi-file builds, refactors, debugging, or 3+ sequential tool calls): track progress with update_tasks and end with a concise Completion Walkthrough (Summary, Changes Made with +added -removed, Verification). Always read files before editing, apply minimal diffs with edit_file, verify edits with run_command, test HTTP/ping code against local 127.0.0.1 mock servers rather than external domains, never write scratch test output files, never claim completed/passing while any test or requested browser check failed/was skipped, and never fabricate file contents, routes, or test outputs.`;
 
 export class FrontierAgentEngine {
   readonly workspace: WorkspaceSandbox;
@@ -673,7 +681,8 @@ export class FrontierAgentEngine {
             ),
           };
         case "run_command": {
-          const res = this.workspace.runCommand(String(tc.args.command ?? ""));
+          const cwd = tc.args.cwd ? String(tc.args.cwd) : undefined;
+          const res = this.workspace.runCommand(String(tc.args.command ?? ""), 20000, cwd);
           return { success: res.success, output: res.output };
         }
         case "web_search": {

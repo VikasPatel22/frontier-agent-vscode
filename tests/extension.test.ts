@@ -344,7 +344,7 @@ test("inferModelContextLimit, 80% compaction threshold, and automatic message co
 test("v0.2.0: inline SVG icons replace emojis cleanly and maxSteps defaults to 60", () => {
   assert.equal(new AgentCircuitBreaker().maxSteps, 60);
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "0.3.0");
+  assert.equal(pkg.version, "0.4.0");
   assert.equal(pkg.contributes.configuration.properties["frontierAgent.maxSteps"].default, 60);
 
   const html = buildSidebarHtml("test-nonce-020");
@@ -770,5 +770,32 @@ test("Stage 1 UX: unique Marketplace name, ask_user in all modes, and live updat
     }() });
     const res2 = await engine2.runTurn("Headless", { provider: "custom", model: "default" }, "plan");
     assert.ok(res2.traces[0].outputPreview.includes("Alpha"));
+  });
+});
+
+test("v0.4.0: WorkspaceSandbox runCommand supports subdir cwd cleanly and AgentCircuitBreaker distinguishes TDD progress", async () => {
+  await withTempWorkspace(async (dir) => {
+    const subDir = path.join(dir, "sub-app");
+    fs.mkdirSync(subDir, { recursive: true });
+    const sb = new WorkspaceSandbox(dir);
+
+    const ok = sb.runCommand(`node -e "console.log(require('path').basename(process.cwd()))"`, 10000, "sub-app");
+    assert.equal(ok.success, true);
+    assert.ok(ok.output.includes("sub-app"));
+
+    const esc = sb.runCommand("echo nope", 10000, "..");
+    assert.equal(esc.success, false);
+    assert.ok(esc.output.includes("Security violation"));
+
+    const breaker = new AgentCircuitBreaker({ thrashThreshold: 3 });
+    [3, 2, 1].forEach((n) => {
+      const check = breaker.recordStep("run_command", { command: "npm test", cwd: "sub-app" }, `Exit code 1: FAILED (failures=${n})`);
+      assert.equal(check.allowed, true);
+      breaker.recordStep("edit_file", { path: "app.ts", target: `bug_${n}` }, null);
+    });
+    for (let i = 0; i < 3; i++) {
+      const stuck = breaker.recordStep("run_command", { command: `cmd_${i}` }, "Exit code 1: ModuleNotFoundError: foo");
+      assert.equal(stuck.allowed, i < 2);
+    }
   });
 });

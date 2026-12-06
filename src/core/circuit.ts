@@ -53,7 +53,16 @@ export class AgentCircuitBreaker {
     this.fingerprints.push(fp);
 
     if (errorText) {
-      const normErr = errorText.replace(/\d+/g, "<N>").slice(0, 120);
+      const cleaned = errorText
+        .replace(/0x[0-9a-fA-F]+/g, "0xADDR")
+        .replace(/line \d+/gi, "line N")
+        .replace(/\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?/g, "TIMESTAMP")
+        .replace(/\s+/g, " ")
+        .trim();
+      const normErr =
+        cleaned.length <= 150
+          ? cleaned
+          : `${cleaned.slice(0, 134)}..#${crypto.createHash("sha256").update(cleaned.slice(134)).digest("hex").slice(0, 8)}`;
       const nextCount = (this.errorCounts.get(normErr) ?? 0) + 1;
       this.errorCounts.set(normErr, nextCount);
       if (nextCount >= this.thrashThreshold) {
