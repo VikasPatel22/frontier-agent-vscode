@@ -21,7 +21,7 @@ export class AgentCircuitBreaker {
   private readonly errorCounts = new Map<string, number>();
 
   constructor(options: { maxSteps?: number; thrashThreshold?: number; contextLength?: number } = {}) {
-    this.maxSteps = options.maxSteps ?? 25;
+    this.maxSteps = options.maxSteps ?? 60;
     this.thrashThreshold = options.thrashThreshold ?? 3;
     const ctxLen = options.contextLength && options.contextLength >= 1024 ? options.contextLength : 128_000;
     this.compactionThresholdTokens = Math.floor(ctxLen * 0.8);

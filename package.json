@@ -2,7 +2,7 @@
   "name": "frontier-agent-vscode",
   "displayName": "FrontierAgent",
   "description": "Sovereign, hallucination-verified, multi-model AI coding & web research agent for VS Code with anti-loop circuit breaker, surgical diffs, checkpoints & free web search.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "VikasPatel22",
   "author": {
     "name": "Vikas Patel",
@@ -157,7 +157,7 @@
         },
         "frontierAgent.maxSteps": {
           "type": "number",
-          "default": 25,
+          "default": 60,
           "description": "Maximum tool-calling steps per agent turn before circuit-breaker intervention."
         },
         "frontierAgent.groundingThreshold": {

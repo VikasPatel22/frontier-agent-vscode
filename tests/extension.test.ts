@@ -329,3 +329,22 @@ test("inferModelContextLimit, 80% compaction threshold, and automatic message co
     assert.ok(engine.messages.some((m) => m.content.includes("[Compacted Context Summary]")));
   });
 });
+
+test("v0.2.0: inline SVG icons replace emojis cleanly and maxSteps defaults to 60", () => {
+  assert.equal(new AgentCircuitBreaker().maxSteps, 60);
+  const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
+  assert.equal(pkg.version, "0.2.0");
+  assert.equal(pkg.contributes.configuration.properties["frontierAgent.maxSteps"].default, 60);
+
+  const html = buildSidebarHtml("test-nonce-020");
+  const scriptMatch = html.match(/<script nonce="test-nonce-020">([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch && scriptMatch[1], "Expected webview script block");
+  assert.doesNotThrow(() => new vm.Script(scriptMatch[1]));
+
+  const forbiddenSymbols = ["💡", "✦", "✎", "✓", "⚙", "↻", "▾", "↑", "■", "📄", "📁", "🌐"];
+  for (const sym of forbiddenSymbols) {
+    assert.equal(html.includes(sym), false, `Found forbidden symbol ${sym} in sidebar HTML`);
+  }
+  assert.ok(html.includes("<svg class=\"ui-ico\""), "Expected inline SVG icons in toolbar");
+  assert.ok(html.includes("'<span class=\\'chip-icon\\'>' + meta.iconHtml") || html.includes("\"<span class='chip-icon'>\" + meta.iconHtml"), "Expected unescaped SVG chip icons");
+});

@@ -204,8 +204,10 @@ export function buildSidebarHtml(nonce: string): string {
   }
   details.tool-chip summary::-webkit-details-marker { display: none; }
   .chip-icon {
-    opacity: 0.78;
-    font-size: 12px;
+    opacity: 0.85;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
   }
   .chip-verb {
@@ -272,8 +274,9 @@ export function buildSidebarHtml(nonce: string): string {
     opacity: 0.78;
   }
   .sparkle-spin {
-    display: inline-block;
-    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     animation: pulseSpin 2.4s linear infinite;
   }
   @keyframes pulseSpin {
@@ -282,18 +285,23 @@ export function buildSidebarHtml(nonce: string): string {
     100% { opacity: 0.45; transform: rotate(360deg); }
   }
 
-  /* SVG icon replacements for emoji */
+  /* Inline SVG icon system */
+  .ui-ico,
   .icon {
     display: inline-block;
-    width: 14px;
-    height: 14px;
+    width: 13px;
+    height: 13px;
     flex-shrink: 0;
-    fill: currentColor;
+    fill: none;
     stroke: currentColor;
-    stroke-width: 1.6;
+    stroke-width: 1.85;
     stroke-linecap: round;
     stroke-linejoin: round;
-    vertical-align: -0.1em;
+    vertical-align: -0.15em;
+  }
+  .ui-ico-fill {
+    fill: currentColor;
+    stroke: none;
   }
   .icon.sparkle { animation: pulseSpin 2.4s linear infinite; }
 
@@ -735,11 +743,11 @@ export function buildSidebarHtml(nonce: string): string {
           <button class="icon-circle btn-plus" id="btnPlus" title="Actions & Settings">+</button>
           <button class="model-pill" id="btnModelQuick" title="Switch model from endpoint">
             <span class="model-chip-label" id="modelChipLabel">gemini-2.5</span>
-            <span class="caret">▾</span>
+            <span class="caret"><svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
           </button>
         </div>
-        <button class="btn-send-pill" id="btnSend" title="Send (Enter)">↑ Send</button>
-        <button class="btn-stop-pill" id="btnStop" title="Stop turn">■</button>
+        <button class="btn-send-pill" id="btnSend" title="Send (Enter)"><svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg> Send</button>
+        <button class="btn-stop-pill" id="btnStop" title="Stop turn"><svg class="ui-ico ui-ico-fill" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
       </div>
     </div>
   </div>
@@ -768,7 +776,7 @@ export function buildSidebarHtml(nonce: string): string {
       <div class="field">
         <label for="cfgModel">
           <span>Model ID</span>
-          <button type="button" class="mini-icon-btn" id="btnFetchSettingsModels" title="Fetch models from configured endpoint">Fetch models ↻</button>
+          <button type="button" class="mini-icon-btn" id="btnFetchSettingsModels" title="Fetch models from configured endpoint">Fetch models <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
         </label>
         <input id="cfgModel" type="text" placeholder="gemini-2.5-flash" />
         <select id="cfgModelSelect" style="display:none;margin-top:4px;"></select>
@@ -817,7 +825,7 @@ export function buildSidebarHtml(nonce: string): string {
 
       <div class="field">
         <label for="cfgMaxSteps">Max Steps Per Turn</label>
-        <input id="cfgMaxSteps" type="number" min="1" max="100" value="25" />
+        <input id="cfgMaxSteps" type="number" min="1" max="200" value="60" />
       </div>
 
       <div class="check-row">
@@ -1045,7 +1053,7 @@ export function buildSidebarHtml(nonce: string): string {
     timeline.className = "timeline";
     const workingRow = document.createElement("div");
     workingRow.className = "working-row";
-    workingRow.innerHTML = "<span class='sparkle-spin'>✦</span><span class='working-label'>Working for 0s</span>";
+    workingRow.innerHTML = ICONS.sparkle + "<span class='working-label'>Working for 0s</span>";
     const workingLabel = workingRow.querySelector(".working-label");
     root.appendChild(timeline);
     root.appendChild(workingRow);
@@ -1070,36 +1078,54 @@ export function buildSidebarHtml(nonce: string): string {
     scrollToBottomIfNear(true);
   }
 
+  function svgIco(paths, cls) {
+    return "<svg class='ui-ico" + (cls ? " " + cls : "") + "' viewBox='0 0 24 24' aria-hidden='true'>" + paths + "</svg>";
+  }
+
+  const ICONS = {
+    sparkle: svgIco("<path d='m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z'/>", "sparkle-spin"),
+    edit: svgIco("<path d='M12 20h9'/><path d='M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'/>"),
+    file: svgIco("<path d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z'/><path d='M14 2v6h6'/><path d='M8 13h8'/><path d='M8 17h5'/>"),
+    folder: svgIco("<path d='M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'/>"),
+    terminal: svgIco("<path d='m4 17 6-6-6-6'/><path d='M12 19h8'/>"),
+    search: svgIco("<circle cx='11' cy='11' r='8'/><path d='m21 21-4.3-4.3'/>"),
+    globe: svgIco("<circle cx='12' cy='12' r='10'/><path d='M2 12h20'/><path d='M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'/>"),
+    thought: svgIco("<path d='M9 18h6'/><path d='M10 22h4'/><path d='M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14'/>"),
+    chevRight: svgIco("<path d='m9 18 6-6-6-6'/>"),
+    gear: svgIco("<circle cx='12' cy='12' r='3'/><path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z'/>"),
+    check: svgIco("<path d='M20 6 9 17l-5-5'/>")
+  };
+
   function formatToolMeta(toolName, args, diffStats, running) {
     const a = args || {};
     const targetRaw = String(a.path || a.query || a.url || ".");
     const shortTarget = targetRaw.split(/[/\\\\]/).pop() || targetRaw;
     if (toolName === "write_file") {
-      return { icon: running ? "✦" : "✎", verb: running ? "Writing file" : "Wrote file", target: shortTarget, isCmd: false, diffStats };
+      return { iconHtml: running ? ICONS.sparkle : ICONS.edit, verb: running ? "Writing file" : "Wrote file", target: shortTarget, isCmd: false, diffStats };
     }
     if (toolName === "edit_file") {
-      return { icon: running ? "✦" : "✎", verb: running ? "Editing file" : "Edited file", target: shortTarget, isCmd: false, diffStats };
+      return { iconHtml: running ? ICONS.sparkle : ICONS.edit, verb: running ? "Editing file" : "Edited file", target: shortTarget, isCmd: false, diffStats };
     }
     if (toolName === "read_file") {
-      return { icon: "<svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><path d='M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z'/><polyline points='13 2 13 9 20 9'/></svg>", verb: running ? "Reading file" : "Read file", target: shortTarget, isCmd: false };
+      return { iconHtml: ICONS.file, verb: running ? "Reading file" : "Read file", target: shortTarget, isCmd: false };
     }
     if (toolName === "list_dir") {
-      return { icon: "<svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><path d='M10 20v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4z'/><path d='M14 2H6a2 2 0 0 0-2 2v4l2 2h6z'/></svg>", verb: running ? "Listing dir" : "Listed dir", target: targetRaw || ".", isCmd: false };
+      return { iconHtml: ICONS.folder, verb: running ? "Listing dir" : "Listed dir", target: targetRaw || ".", isCmd: false };
     }
     if (toolName === "run_command") {
-      return { icon: ">_", verb: running ? "Running command" : "Ran command", target: String(a.command || ""), isCmd: true };
+      return { iconHtml: ICONS.terminal, verb: running ? "Running command" : "Ran command", target: String(a.command || ""), isCmd: true };
     }
     if (toolName === "web_search") {
-      return { icon: "<svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><circle cx='11' cy='11' r='8'/><line x1='21' y1='21' x2='16.65' y2='16.65'/></svg>", verb: running ? "Searching web" : "Searched web", target: String(a.query || ""), isCmd: false };
+      return { iconHtml: ICONS.search, verb: running ? "Searching web" : "Searched web", target: String(a.query || ""), isCmd: false };
     }
     if (toolName === "web_scrape") {
-      return { icon: "<svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><path d='M17 2v2a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7V2z'/><path d='M13 9v2a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4h2a4 4 0 0 1 4 4z'/></svg>", verb: running ? "Scraping URL" : "Scraped URL", target: String(a.url || ""), isCmd: false };
+      return { iconHtml: ICONS.globe, verb: running ? "Scraping URL" : "Scraped URL", target: String(a.url || ""), isCmd: false };
     }
-    return { icon: "<svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><circle cx='12' cy='12' r='3'/><path d='M19.42 15.19l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 12 4.79a7 7 0 0 0-1.41.34l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 19.21 12a7 7 0 0 0 .21 3.19l-1.42 1.42a5 5 0 0 0-1.06 1.06l-1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41-.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0-.34 1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0 .34-1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 4.79z'/></svg>", verb: toolName, target: shortTarget, isCmd: false };
+    return { iconHtml: ICONS.gear, verb: toolName, target: shortTarget, isCmd: false };
   }
 
   function buildChipSummaryHtml(meta, trace) {
-    let html = "<span class='chip-icon'>" + escapeHtml(meta.icon) + "</span>" +
+    let html = "<span class='chip-icon'>" + meta.iconHtml + "</span>" +
       "<span class='chip-verb'>" + escapeHtml(meta.verb) + "</span>";
     if (meta.target) {
       html += meta.isCmd
@@ -1123,8 +1149,8 @@ export function buildSidebarHtml(nonce: string): string {
       det.className = "thought-item";
       const sum = document.createElement("summary");
       sum.innerHTML =
-        "<span>💡</span><span class='thought-label'>Thought (step " + ev.step + ") (" + ev.durationSec + "s)</span>" +
-        "<span class='thought-chev'>›</span>";
+        "<span class='chip-icon'>" + ICONS.thought + "</span><span class='thought-label'>Thought (step " + ev.step + ") (" + ev.durationSec + "s)</span>" +
+        "<span class='thought-chev'>" + ICONS.chevRight + "</span>";
       det.appendChild(sum);
       if (ev.preview) {
         const prev = document.createElement("div");
@@ -1260,7 +1286,7 @@ export function buildSidebarHtml(nonce: string): string {
       cfgLink.className = "btn-secondary";
       cfgLink.style.marginTop = "6px";
       cfgLink.style.width = "100%";
-      cfgLink.textContent = "Configure Provider & Endpoint ⚙";
+      cfgLink.innerHTML = "Configure Provider &amp; Endpoint " + ICONS.gear;
       cfgLink.addEventListener("click", openSettings);
       modelList.appendChild(empty);
       modelList.appendChild(cfgLink);
@@ -1289,7 +1315,7 @@ export function buildSidebarHtml(nonce: string): string {
         rightSpan.appendChild(ctxEl);
       }
       const checkSpan = document.createElement("span");
-      checkSpan.textContent = m === currentModel ? "✓" : "";
+      checkSpan.innerHTML = m === currentModel ? ICONS.check : "";
       rightSpan.appendChild(checkSpan);
       btn.appendChild(nameSpan);
       btn.appendChild(rightSpan);
@@ -1450,7 +1476,7 @@ export function buildSidebarHtml(nonce: string): string {
       apiKey: cfgApiKey.value.trim(),
       apiBase: cfgApiBase.value.trim(),
       mode: cfgMode.value,
-      maxSteps: Number(cfgMaxSteps.value) || 25,
+      maxSteps: Number(cfgMaxSteps.value) || 60,
       enableGrounding: cfgGrounding.checked,
       enableLoopGovernor: cfgGovernor.checked,
       contextLength: chosenCtx
@@ -1484,7 +1510,7 @@ export function buildSidebarHtml(nonce: string): string {
       cfgModel.value = msg.model || DEFAULT_MODELS[cfgProvider.value] || "";
       cfgApiBase.value = msg.apiBase || "";
       cfgMode.value = msg.mode || "safe";
-      cfgMaxSteps.value = String(msg.maxSteps ?? 25);
+      cfgMaxSteps.value = String(msg.maxSteps ?? 60);
       cfgGrounding.checked = msg.enableGrounding !== false;
       cfgGovernor.checked = msg.enableLoopGovernor !== false;
       savedKeyMap = msg.savedKeys || {};

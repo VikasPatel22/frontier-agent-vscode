@@ -172,7 +172,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       model,
       apiBase: cfg.get<string>("apiBase", ""),
       mode: cfg.get<AutonomyMode>("mode", "safe"),
-      maxSteps: cfg.get<number>("maxSteps", 25),
+      maxSteps: cfg.get<number>("maxSteps", 60),
       enableGrounding: cfg.get<boolean>("enableGrounding", true),
       enableLoopGovernor: cfg.get<boolean>("enableLoopGovernor", true),
       savedKeys,
@@ -189,7 +189,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     const model = String(msg.model ?? "") || DEFAULT_MODELS[provider];
     const apiBase = String(msg.apiBase ?? "");
     const mode = String(msg.mode ?? "safe") as AutonomyMode;
-    const maxSteps = Number(msg.maxSteps ?? 25);
+    const maxSteps = Number(msg.maxSteps ?? 60);
     const enableGrounding = Boolean(msg.enableGrounding ?? true);
     const enableLoopGovernor = Boolean(msg.enableLoopGovernor ?? true);
     const apiKey = String(msg.apiKey ?? "").trim();
@@ -374,7 +374,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     const apiBase = cfg.get<string>("apiBase", "");
     const mode = cfg.get<AutonomyMode>("mode", "safe");
 
-    this.engine.maxSteps = cfg.get<number>("maxSteps", 25);
+    this.engine.maxSteps = cfg.get<number>("maxSteps", 60);
     this.engine.enableGrounding = cfg.get<boolean>("enableGrounding", true);
     this.engine.enableLoopGovernor = cfg.get<boolean>("enableLoopGovernor", true);
 

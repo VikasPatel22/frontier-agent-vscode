@@ -175,7 +175,7 @@ export class FrontierAgentEngine {
   constructor(opts: FrontierEngineOptions) {
     this.workspace = opts.workspace;
     this.client = opts.modelClient ?? new ModelClient();
-    this.maxSteps = opts.maxSteps ?? 25;
+    this.maxSteps = opts.maxSteps ?? 60;
     this.enableGrounding = opts.enableGrounding ?? true;
     this.enableLoopGovernor = opts.enableLoopGovernor ?? true;
     this.verifier = new GroundVerifier(opts.groundingThreshold ?? 0.7);
