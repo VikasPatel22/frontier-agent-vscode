@@ -8,7 +8,7 @@ import vm from "node:vm";
 import { FrontierAgentEngine } from "../src/core/agentLoop.js";
 import { AgentCircuitBreaker } from "../src/core/circuit.js";
 import { GroundVerifier } from "../src/core/grounding.js";
-import { ChatMessage, ModelClient, ModelCompletion, ProviderConfig, ToolDefinition } from "../src/core/providers.js";
+import { ChatMessage, inferModelContextLimit, ModelClient, ModelCompletion, ProviderConfig, ToolDefinition } from "../src/core/providers.js";
 import { htmlToMarkdown } from "../src/core/search.js";
 import { WorkspaceSandbox } from "../src/core/workspace.js";
 import { buildSidebarHtml } from "../src/webview/sidebarHtml.js";
@@ -187,6 +187,8 @@ test("buildSidebarHtml emits syntactically valid webview JavaScript with setting
   assert.ok(html.includes('id="cfgModelSelect"'));
   assert.ok(html.includes('id="btnFetchSettingsModels"'));
   assert.ok(html.includes('id="actSettings"'));
+  assert.ok(html.includes('id="cfgContextPreset"'));
+  assert.ok(html.includes('id="cfgContextCustom"'));
   assert.ok(html.includes("min-height: 0;"));
   assert.ok(html.includes("working-row"));
   assert.ok(html.includes("timeline-stem"));
@@ -282,5 +284,48 @@ test("WorkspaceSandbox allows whitelisted open external files and FrontierAgentE
     } finally {
       fs.rmSync(outsideDir, { recursive: true, force: true });
     }
+  });
+});
+
+test("inferModelContextLimit, 80% compaction threshold, and automatic message compaction", async () => {
+  await withTempWorkspace(async (dir) => {
+    assert.equal(inferModelContextLimit("gemini", "gemini-3-flash"), 1_000_000);
+    assert.equal(inferModelContextLimit("custom", "glm-5.3-flash"), 1_000_000);
+    assert.equal(inferModelContextLimit("custom", "mistral-large-4"), 262_144);
+    assert.equal(inferModelContextLimit("ollama", "qwen2.5-coder:7b"), 131_072);
+    assert.equal(inferModelContextLimit("ollama", "phi3:mini"), 32_768);
+    assert.equal(inferModelContextLimit("custom", "some-unknown-model"), 128_000);
+
+    const breaker = new AgentCircuitBreaker({ contextLength: 32_768 });
+    assert.equal(breaker.compactionThresholdTokens, Math.floor(32_768 * 0.8));
+    assert.equal(breaker.shouldCompact(26_000), false);
+    assert.equal(breaker.shouldCompact(26_500), true);
+
+    const sb = new WorkspaceSandbox(dir);
+    let sawCompactStatus = false;
+    class CompactTriggerClient extends ModelClient {
+      async chat(): Promise<ModelCompletion> {
+        return { text: "Compacted and ready.", toolCalls: [] };
+      }
+    }
+    const engine = new FrontierAgentEngine({ workspace: sb, modelClient: new CompactTriggerClient() });
+    for (let i = 0; i < 6; i++) {
+      engine.messages.push({ role: "user", content: `Prompt ${i}: ${"token ".repeat(6000)}` });
+      engine.messages.push({ role: "assistant", content: `Reply ${i}` });
+    }
+    const out = await engine.runTurn(
+      "Summarize progress",
+      { provider: "ollama", model: "phi3:mini" },
+      "safe",
+      {
+        contextLength: 32_768,
+        onStatus: (s) => {
+          if (s.includes("Compacted")) sawCompactStatus = true;
+        },
+      },
+    );
+    assert.equal(out.answer, "Compacted and ready.");
+    assert.equal(sawCompactStatus, true);
+    assert.ok(engine.messages.some((m) => m.content.includes("[Compacted Context Summary]")));
   });
 });

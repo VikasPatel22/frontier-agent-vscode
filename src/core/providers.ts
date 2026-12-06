@@ -48,6 +48,42 @@ export interface ChatMessage {
 export interface ModelCompletion {
   text: string;
   toolCalls: ToolCallRequest[];
+  promptTokens?: number;
+}
+
+export interface ModelDescriptor {
+  id: string;
+  contextLength?: number;
+}
+
+export function inferModelContextLimit(provider: string, model: string): number {
+  const p = (provider || "").trim().toLowerCase();
+  const m = (model || "").trim().toLowerCase();
+  if (m.includes("gemini") || p === "gemini") {
+    return m.includes("1.5-pro") ? 2_000_000 : 1_000_000;
+  }
+  if (m.includes("glm-5") || m.includes("glm5") || m.includes("gpt-4.1")) {
+    return 1_000_000;
+  }
+  if (m.includes("claude") || p === "anthropic") {
+    return m.includes("1m") ? 1_000_000 : 200_000;
+  }
+  if (m.includes("gpt-5")) return 400_000;
+  if (/^(?:o1|o3|o4)|\/(?:o1|o3|o4)/.test(m)) return 200_000;
+  if (m.includes("mistral") || m.includes("codestral") || m.includes("nemotron") || m.includes("qwen3")) {
+    return 262_144;
+  }
+  if (m.includes("llama-4") || m.includes("scout") || m.includes("maverick")) return 512_000;
+  if (m.includes("qwen2.5") || m.includes("grok")) return 131_072;
+  if (p === "ollama") return 32_768;
+  return 128_000;
+}
+
+function parsePositiveCtx(val: unknown): number | undefined {
+  if (typeof val === "number" && Number.isFinite(val) && val >= 1024) {
+    return Math.floor(val);
+  }
+  return undefined;
 }
 
 export interface ToolDefinition {
@@ -65,6 +101,11 @@ export interface ProviderConfig {
 
 export class ModelClient {
   async listModels(cfg: ProviderConfig, signal?: AbortSignal): Promise<string[]> {
+    const detailed = await this.listModelsWithInfo(cfg, signal);
+    return detailed.map((m) => m.id);
+  }
+
+  async listModelsWithInfo(cfg: ProviderConfig, signal?: AbortSignal): Promise<ModelDescriptor[]> {
     const provider = cfg.provider;
     const apiKey = (cfg.apiKey ?? "").trim();
 
@@ -74,15 +115,22 @@ export class ModelClient {
       const resp = await fetch(`${base}/models?key=${encodeURIComponent(apiKey)}`, { signal });
       if (!resp.ok) throw new Error(`Gemini HTTP ${resp.status}: ${await resp.text()}`);
       const data = (await resp.json()) as {
-        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+        models?: Array<{ name?: string; supportedGenerationMethods?: string[]; inputTokenLimit?: number }>;
       };
       const filtered = (data.models ?? []).filter(
         (m) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes("generateContent"),
       );
       const source = filtered.length > 0 ? filtered : (data.models ?? []);
-      return Array.from(
-        new Set(source.map((m) => (m.name ?? "").replace(/^models\//, "")).filter(Boolean)),
-      );
+      const seen = new Set<string>();
+      const out: ModelDescriptor[] = [];
+      for (const m of source) {
+        const id = (m.name ?? "").replace(/^models\//, "");
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          out.push({ id, contextLength: parsePositiveCtx(m.inputTokenLimit) });
+        }
+      }
+      return out;
     }
 
     if (provider === "anthropic") {
@@ -94,17 +142,35 @@ export class ModelClient {
       });
       if (!resp.ok) throw new Error(`Anthropic HTTP ${resp.status}: ${await resp.text()}`);
       const data = (await resp.json()) as { data?: Array<{ id?: string }> };
-      return Array.from(new Set((data.data ?? []).map((m) => m.id ?? "").filter(Boolean)));
+      const seen = new Set<string>();
+      const out: ModelDescriptor[] = [];
+      for (const m of data.data ?? []) {
+        const id = m.id ?? "";
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          out.push({ id });
+        }
+      }
+      return out;
     }
 
     if (provider === "ollama") {
       const base = (cfg.apiBase || DEFAULT_BASES.ollama).replace(/\/+$/, "");
       const resp = await fetch(`${base}/api/tags`, { signal });
       if (!resp.ok) throw new Error(`Ollama HTTP ${resp.status}: ${await resp.text()}`);
-      const data = (await resp.json()) as { models?: Array<{ name?: string; model?: string }> };
-      return Array.from(
-        new Set((data.models ?? []).map((m) => m.name || m.model || "").filter(Boolean)),
-      );
+      const data = (await resp.json()) as {
+        models?: Array<{ name?: string; model?: string; context_length?: number }>;
+      };
+      const seen = new Set<string>();
+      const out: ModelDescriptor[] = [];
+      for (const m of data.models ?? []) {
+        const id = m.name || m.model || "";
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          out.push({ id, contextLength: parsePositiveCtx(m.context_length) });
+        }
+      }
+      return out;
     }
 
     const base = (cfg.apiBase || (provider !== "custom" ? DEFAULT_BASES[provider] : "")).replace(/\/+$/, "");
@@ -116,11 +182,24 @@ export class ModelClient {
     const resp = await fetch(`${base}/models`, { headers, signal });
     if (!resp.ok) throw new Error(`Endpoint HTTP ${resp.status}: ${await resp.text()}`);
     const data = (await resp.json()) as {
-      data?: Array<{ id?: string; name?: string }>;
-      models?: Array<{ id?: string; name?: string }>;
+      data?: Array<Record<string, unknown>>;
+      models?: Array<Record<string, unknown>>;
     };
     const items = data.data ?? data.models ?? [];
-    return Array.from(new Set(items.map((m) => m.id || m.name || "").filter(Boolean)));
+    const seen = new Set<string>();
+    const out: ModelDescriptor[] = [];
+    for (const m of items) {
+      const id = String(m.id ?? m.name ?? "");
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        const top = (m.top_provider as Record<string, unknown> | undefined) ?? {};
+        const ctx = parsePositiveCtx(
+          m.context_length ?? m.max_context_length ?? m.max_model_len ?? m.context_window ?? top.context_length,
+        );
+        out.push({ id, contextLength: ctx });
+      }
+    }
+    return out;
   }
 
   async chat(
@@ -196,6 +275,7 @@ export class ModelClient {
       throw new Error(`Provider HTTP ${resp.status}: ${await resp.text()}`);
     }
     const data = (await resp.json()) as {
+      usage?: { prompt_tokens?: number };
       choices?: Array<{
         message?: {
           content?: string;
@@ -213,7 +293,7 @@ export class ModelClient {
       }
       return { id: tc.id ?? `call_${i}`, name: tc.function?.name ?? "", args };
     });
-    return { text: msg?.content ?? "", toolCalls: calls };
+    return { text: msg?.content ?? "", toolCalls: calls, promptTokens: data.usage?.prompt_tokens };
   }
 
   private async callGemini(
@@ -265,6 +345,7 @@ export class ModelClient {
       throw new Error(`Gemini HTTP ${resp.status}: ${await resp.text()}`);
     }
     const data = (await resp.json()) as {
+      usageMetadata?: { promptTokenCount?: number };
       candidates?: Array<{
         content?: {
           parts?: Array<{ text?: string; functionCall?: { name?: string; args?: Record<string, unknown> } }>;
@@ -280,7 +361,7 @@ export class ModelClient {
         calls.push({ id: `gem_${idx}`, name: p.functionCall.name, args: p.functionCall.args ?? {} });
       }
     });
-    return { text: textParts.join("\n"), toolCalls: calls };
+    return { text: textParts.join("\n"), toolCalls: calls, promptTokens: data.usageMetadata?.promptTokenCount };
   }
 
   private async callAnthropic(
@@ -336,6 +417,7 @@ export class ModelClient {
       throw new Error(`Anthropic HTTP ${resp.status}: ${await resp.text()}`);
     }
     const data = (await resp.json()) as {
+      usage?: { input_tokens?: number };
       content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }>;
     };
     const texts: string[] = [];
@@ -346,7 +428,7 @@ export class ModelClient {
         calls.push({ id: block.id ?? "ant_0", name: block.name, args: block.input ?? {} });
       }
     }
-    return { text: texts.join("\n"), toolCalls: calls };
+    return { text: texts.join("\n"), toolCalls: calls, promptTokens: data.usage?.input_tokens };
   }
 
   private async callOllama(
@@ -372,6 +454,7 @@ export class ModelClient {
       throw new Error(`Ollama HTTP ${resp.status}: ${await resp.text()}`);
     }
     const data = (await resp.json()) as {
+      prompt_eval_count?: number;
       message?: {
         content?: string;
         tool_calls?: Array<{ function?: { name?: string; arguments?: Record<string, unknown> } }>;
@@ -382,6 +465,6 @@ export class ModelClient {
       name: tc.function?.name ?? "",
       args: tc.function?.arguments ?? {},
     }));
-    return { text: data.message?.content ?? "", toolCalls: calls };
+    return { text: data.message?.content ?? "", toolCalls: calls, promptTokens: data.prompt_eval_count };
   }
 }

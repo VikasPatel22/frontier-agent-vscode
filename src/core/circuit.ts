@@ -15,13 +15,20 @@ export interface StepCheckResult {
 export class AgentCircuitBreaker {
   readonly maxSteps: number;
   readonly thrashThreshold: number;
+  readonly compactionThresholdTokens: number;
   private stepCount = 0;
   private readonly fingerprints: string[] = [];
   private readonly errorCounts = new Map<string, number>();
 
-  constructor(options: { maxSteps?: number; thrashThreshold?: number } = {}) {
+  constructor(options: { maxSteps?: number; thrashThreshold?: number; contextLength?: number } = {}) {
     this.maxSteps = options.maxSteps ?? 25;
     this.thrashThreshold = options.thrashThreshold ?? 3;
+    const ctxLen = options.contextLength && options.contextLength >= 1024 ? options.contextLength : 128_000;
+    this.compactionThresholdTokens = Math.floor(ctxLen * 0.8);
+  }
+
+  shouldCompact(observedOrEstimatedTokens: number): boolean {
+    return observedOrEstimatedTokens >= this.compactionThresholdTokens;
   }
 
   static computeFingerprint(toolName: string, args: Record<string, unknown>): string {

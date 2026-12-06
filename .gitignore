@@ -3,4 +3,5 @@ dist/
 dist-test/
 *.vsix
 .vscode-test/
+.frontier/
 *.log

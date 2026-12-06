@@ -2,8 +2,11 @@ import crypto from "node:crypto";
 import path from "node:path";
 import * as vscode from "vscode";
 import { AutonomyMode, FrontierAgentEngine } from "../core/agentLoop.js";
-import { DEFAULT_MODELS, ModelClient, ProviderName } from "../core/providers.js";
+import { DEFAULT_MODELS, inferModelContextLimit, ModelClient, ProviderName } from "../core/providers.js";
 import { buildSidebarHtml } from "./sidebarHtml.js";
+
+const GLOBAL_LIMITS_KEY = "frontierAgent.modelContextLimits";
+const DISCOVERED_LIMITS_KEY = "frontierAgent.discoveredContextLimits";
 
 const ALL_PROVIDERS: ProviderName[] = [
   "gemini",
@@ -134,25 +137,49 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     this.view?.webview.postMessage({ type: "turnComplete", answer: text });
   }
 
+  private resolveModelContextLength(provider: ProviderName, model: string): number {
+    const prov = String(provider).toLowerCase();
+    const mod = String(model).trim();
+    const userMap = this.context.globalState.get<Record<string, number>>(GLOBAL_LIMITS_KEY, {});
+    const userVal = userMap[`${prov}:${mod}`] ?? userMap[mod];
+    if (typeof userVal === "number" && userVal >= 1024) return userVal;
+
+    const discMap = this.context.globalState.get<Record<string, number>>(DISCOVERED_LIMITS_KEY, {});
+    const discVal = discMap[`${prov}:${mod}`] ?? discMap[mod];
+    if (typeof discVal === "number" && discVal >= 1024) return discVal;
+
+    return inferModelContextLimit(prov, mod);
+  }
+
   private async pushSettingsData(): Promise<void> {
     const cfg = vscode.workspace.getConfiguration("frontierAgent");
     const provider = cfg.get<ProviderName>("provider", "gemini");
+    const model = cfg.get<string>("model") || DEFAULT_MODELS[provider];
     const savedKeys: Record<string, boolean> = {};
     for (const p of ALL_PROVIDERS) {
       const val = await this.context.secrets.get(`frontierAgent.apiKey.${p}`);
       savedKeys[p] = Boolean(val && val.trim().length > 0);
     }
 
+    const savedContextLimits = this.context.globalState.get<Record<string, number>>(GLOBAL_LIMITS_KEY, {});
+    const discoveredContextLimits = this.context.globalState.get<Record<string, number>>(DISCOVERED_LIMITS_KEY, {});
+    const prov = String(provider).toLowerCase();
+    const userOverride = savedContextLimits[`${prov}:${model}`] ?? savedContextLimits[model] ?? 0;
+
     this.view?.webview.postMessage({
       type: "settingsData",
       provider,
-      model: cfg.get<string>("model") || DEFAULT_MODELS[provider],
+      model,
       apiBase: cfg.get<string>("apiBase", ""),
       mode: cfg.get<AutonomyMode>("mode", "safe"),
       maxSteps: cfg.get<number>("maxSteps", 25),
       enableGrounding: cfg.get<boolean>("enableGrounding", true),
       enableLoopGovernor: cfg.get<boolean>("enableLoopGovernor", true),
       savedKeys,
+      contextLength: this.resolveModelContextLength(provider, model),
+      userContextOverride: userOverride,
+      savedContextLimits,
+      discoveredContextLimits,
     });
   }
 
@@ -166,6 +193,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     const enableGrounding = Boolean(msg.enableGrounding ?? true);
     const enableLoopGovernor = Boolean(msg.enableLoopGovernor ?? true);
     const apiKey = String(msg.apiKey ?? "").trim();
+    const contextLength = Number(msg.contextLength ?? 0);
 
     await cfg.update("provider", provider, vscode.ConfigurationTarget.Global);
     await cfg.update("model", model, vscode.ConfigurationTarget.Global);
@@ -178,6 +206,17 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     if (apiKey) {
       await this.context.secrets.store(`frontierAgent.apiKey.${provider}`, apiKey);
     }
+
+    const limitsMap = { ...this.context.globalState.get<Record<string, number>>(GLOBAL_LIMITS_KEY, {}) };
+    const provKey = `${String(provider).toLowerCase()}:${model}`;
+    if (Number.isFinite(contextLength) && contextLength >= 1024) {
+      limitsMap[provKey] = Math.floor(contextLength);
+      limitsMap[model] = Math.floor(contextLength);
+    } else if (contextLength === 0) {
+      delete limitsMap[provKey];
+      delete limitsMap[model];
+    }
+    await this.context.globalState.update(GLOBAL_LIMITS_KEY, limitsMap);
 
     this.pushState();
     await this.pushSettingsData();
@@ -206,15 +245,28 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 10000);
     try {
-      const models = await this.modelClient.listModels(
+      const detailed = await this.modelClient.listModelsWithInfo(
         { provider, model: currentModel, apiKey, apiBase: apiBase || undefined },
         ac.signal,
       );
+      const discMap = { ...this.context.globalState.get<Record<string, number>>(DISCOVERED_LIMITS_KEY, {}) };
+      const modelContextMap: Record<string, number> = {};
+      const provLow = String(provider).toLowerCase();
+      for (const m of detailed) {
+        if (m.contextLength && m.contextLength >= 1024) {
+          discMap[`${provLow}:${m.id}`] = m.contextLength;
+          discMap[m.id] = m.contextLength;
+          modelContextMap[m.id] = m.contextLength;
+        }
+      }
+      await this.context.globalState.update(DISCOVERED_LIMITS_KEY, discMap);
+
       this.view?.webview.postMessage({
         type: "modelsList",
         provider,
         currentModel,
-        models,
+        models: detailed.map((m) => m.id),
+        modelContextMap,
       });
     } catch (err) {
       this.view?.webview.postMessage({
@@ -328,6 +380,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 
     const apiKey = await this.context.secrets.get(`frontierAgent.apiKey.${provider}`);
     const editorContext = this.buildEditorContext();
+    const contextLength = this.resolveModelContextLength(provider, model);
 
     try {
       const result = await this.engine.runTurn(
@@ -336,6 +389,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         mode,
         {
           editorContext,
+          contextLength,
           onStatus: (text) => this.view?.webview.postMessage({ type: "status", text }),
           onToolTrace: (trace) => this.view?.webview.postMessage({ type: "toolTrace", trace }),
           onTimelineEvent: (event) => this.view?.webview.postMessage({ type: "timeline", event }),

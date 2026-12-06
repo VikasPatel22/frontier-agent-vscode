@@ -775,6 +775,24 @@ export function buildSidebarHtml(nonce: string): string {
       </div>
 
       <div class="field">
+        <label for="cfgContextPreset">
+          <span>Context Length (80% Auto-Compact)</span>
+          <span class="key-status" id="ctxDetectedHint" style="color:var(--vscode-foreground);opacity:0.65;">Auto</span>
+        </label>
+        <select id="cfgContextPreset">
+          <option value="auto">Auto / Detected for model</option>
+          <option value="32768">32K (32,768 tokens)</option>
+          <option value="65536">64K (65,536 tokens)</option>
+          <option value="131072">128K (131,072 tokens)</option>
+          <option value="262144">256K (262,144 tokens)</option>
+          <option value="524288">512K (524,288 tokens)</option>
+          <option value="1000000">1M (1,000,000 tokens)</option>
+          <option value="custom">Custom (exact token count)</option>
+        </select>
+        <input id="cfgContextCustom" type="number" min="1024" step="1024" placeholder="Enter exact tokens (e.g. 200000)" style="display:none;margin-top:4px;" />
+      </div>
+
+      <div class="field">
         <label for="cfgApiKey">
           <span>API Key (VS Code SecretStorage)</span>
           <span class="key-status" id="keyStatus"></span>
@@ -839,6 +857,9 @@ export function buildSidebarHtml(nonce: string): string {
   const cfgProvider = document.getElementById("cfgProvider");
   const cfgModel = document.getElementById("cfgModel");
   const cfgModelSelect = document.getElementById("cfgModelSelect");
+  const cfgContextPreset = document.getElementById("cfgContextPreset");
+  const cfgContextCustom = document.getElementById("cfgContextCustom");
+  const ctxDetectedHint = document.getElementById("ctxDetectedHint");
   const cfgApiKey = document.getElementById("cfgApiKey");
   const cfgApiBase = document.getElementById("cfgApiBase");
   const cfgMode = document.getElementById("cfgMode");
@@ -862,10 +883,69 @@ export function buildSidebarHtml(nonce: string): string {
   let workingTimer = null;
   let savedKeyMap = {};
   let availableModels = [];
+  let modelContextMap = {};
+  let savedContextLimits = {};
+  let discoveredContextLimits = {};
+  let activeContextLength = 128000;
   let currentModel = "gemini-2.5-flash";
   let currentProvider = "gemini";
   let modelsError = "";
   let modelsLoading = false;
+
+  function inferClientCtx(prov, mod) {
+    const p = String(prov || "").toLowerCase();
+    const m = String(mod || "").toLowerCase();
+    if (m.indexOf("gemini") !== -1 || p === "gemini") return m.indexOf("1.5-pro") !== -1 ? 2000000 : 1000000;
+    if (m.indexOf("glm-5") !== -1 || m.indexOf("glm5") !== -1 || m.indexOf("gpt-4.1") !== -1) return 1000000;
+    if (m.indexOf("claude") !== -1 || p === "anthropic") return m.indexOf("1m") !== -1 ? 1000000 : 200000;
+    if (m.indexOf("gpt-5") !== -1) return 400000;
+    if (/^(?:o1|o3|o4)/.test(m) || m.indexOf("/o1") !== -1 || m.indexOf("/o3") !== -1 || m.indexOf("/o4") !== -1) return 200000;
+    if (m.indexOf("mistral") !== -1 || m.indexOf("codestral") !== -1 || m.indexOf("nemotron") !== -1 || m.indexOf("qwen3") !== -1) return 262144;
+    if (m.indexOf("llama-4") !== -1 || m.indexOf("scout") !== -1 || m.indexOf("maverick") !== -1) return 512000;
+    if (m.indexOf("qwen2.5") !== -1 || m.indexOf("grok") !== -1) return 131072;
+    if (p === "ollama") return 32768;
+    return 128000;
+  }
+
+  function formatCtxBadge(tok) {
+    const n = Number(tok || 0);
+    if (!n || n < 1024) return "";
+    if (n >= 1000000 && n % 1000000 === 0) return (n / 1000000) + "M";
+    if (n === 262144) return "262K";
+    if (n === 131072) return "128K";
+    if (n === 65536) return "64K";
+    if (n === 32768) return "32K";
+    if (n === 524288) return "512K";
+    if (n >= 1000) return Math.round(n / 1000) + "K";
+    return String(n);
+  }
+
+  function lookupDetectedCtx(prov, mod) {
+    const k = String(prov || "").toLowerCase() + ":" + String(mod || "").trim();
+    return modelContextMap[mod] || discoveredContextLimits[k] || discoveredContextLimits[mod] || inferClientCtx(prov, mod);
+  }
+
+  function syncSettingsContextUi(prov, mod, explicitUserVal) {
+    const k = String(prov || "").toLowerCase() + ":" + String(mod || "").trim();
+    const userVal = explicitUserVal !== undefined ? explicitUserVal : (savedContextLimits[k] || savedContextLimits[mod] || 0);
+    const detected = lookupDetectedCtx(prov, mod);
+    if (ctxDetectedHint) ctxDetectedHint.textContent = "Detected: " + formatCtxBadge(detected);
+    if (!userVal) {
+      cfgContextPreset.value = "auto";
+      cfgContextCustom.style.display = "none";
+      return;
+    }
+    const presetOpts = ["32768", "65536", "131072", "262144", "524288", "1000000"];
+    const sVal = String(userVal);
+    if (presetOpts.indexOf(sVal) !== -1) {
+      cfgContextPreset.value = sVal;
+      cfgContextCustom.style.display = "none";
+    } else {
+      cfgContextPreset.value = "custom";
+      cfgContextCustom.value = sVal;
+      cfgContextCustom.style.display = "block";
+    }
+  }
 
   const BT = String.fromCharCode(96);
   const FENCE = BT + BT + BT;
@@ -1149,7 +1229,8 @@ export function buildSidebarHtml(nonce: string): string {
   }
 
   function renderModelMenu() {
-    modelMenuProvider.textContent = (currentProvider || "provider").toUpperCase() + " models";
+    const hdrCtx = formatCtxBadge(activeContextLength || lookupDetectedCtx(currentProvider, currentModel));
+    modelMenuProvider.textContent = (currentProvider || "provider").toUpperCase() + " models" + (hdrCtx ? " · " + hdrCtx : "");
     modelList.innerHTML = "";
 
     if (modelsLoading && availableModels.length === 0) {
@@ -1179,7 +1260,7 @@ export function buildSidebarHtml(nonce: string): string {
       cfgLink.className = "btn-secondary";
       cfgLink.style.marginTop = "6px";
       cfgLink.style.width = "100%";
-      cfgLink.textContent = "Configure Provider & Endpoint <svg class='icon' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'><circle cx='12' cy='12' r='3'/><path d='M19.42 15.19l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 12 4.79a7 7 0 0 0-1.41.34l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 19.21 12a7 7 0 0 0 .21 3.19l-1.42 1.42a5 5 0 0 0-1.06 1.06l-1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41-.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0-.34 1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 19.21a7 7 0 0 0 1.41.34l-1.42-1.42a5 5 0 0 0-1.06-1.06l-1.42-1.42A7 7 0 0 0 4.79 12a7 7 0 0 0 .34-1.41l1.42 1.42a5 5 0 0 0 1.06 1.06l1.42 1.42A7 7 0 0 0 12 4.79z'/></svg>";
+      cfgLink.textContent = "Configure Provider & Endpoint ⚙";
       cfgLink.addEventListener("click", openSettings);
       modelList.appendChild(empty);
       modelList.appendChild(cfgLink);
@@ -1192,10 +1273,26 @@ export function buildSidebarHtml(nonce: string): string {
       const nameSpan = document.createElement("span");
       nameSpan.className = "model-opt-name";
       nameSpan.textContent = m;
+      const rightSpan = document.createElement("span");
+      rightSpan.style.display = "inline-flex";
+      rightSpan.style.alignItems = "center";
+      rightSpan.style.gap = "6px";
+      rightSpan.style.flexShrink = "0";
+      const provKey = String(currentProvider || "").toLowerCase() + ":" + m;
+      const knownCtx = savedContextLimits[provKey] || savedContextLimits[m] || modelContextMap[m] || discoveredContextLimits[provKey] || inferClientCtx(currentProvider, m);
+      const badge = formatCtxBadge(knownCtx);
+      if (badge) {
+        const ctxEl = document.createElement("span");
+        ctxEl.style.fontSize = "10px";
+        ctxEl.style.opacity = "0.65";
+        ctxEl.textContent = badge;
+        rightSpan.appendChild(ctxEl);
+      }
       const checkSpan = document.createElement("span");
       checkSpan.textContent = m === currentModel ? "✓" : "";
+      rightSpan.appendChild(checkSpan);
       btn.appendChild(nameSpan);
-      btn.appendChild(checkSpan);
+      btn.appendChild(rightSpan);
       btn.addEventListener("click", () => {
         currentModel = m;
         modelChipLabel.textContent = m.replace(/-latest$/, "");
@@ -1265,7 +1362,14 @@ export function buildSidebarHtml(nonce: string): string {
   cfgModelSelect.addEventListener("change", () => {
     if (cfgModelSelect.value) {
       cfgModel.value = cfgModelSelect.value;
+      syncSettingsContextUi(cfgProvider.value, cfgModel.value);
     }
+  });
+  cfgModel.addEventListener("input", () => {
+    syncSettingsContextUi(cfgProvider.value, cfgModel.value);
+  });
+  cfgContextPreset.addEventListener("change", () => {
+    cfgContextCustom.style.display = cfgContextPreset.value === "custom" ? "block" : "none";
   });
 
   document.addEventListener("click", (e) => {
@@ -1314,6 +1418,7 @@ export function buildSidebarHtml(nonce: string): string {
     cfgModel.value = DEFAULT_MODELS[prov] || "";
     cfgModelSelect.style.display = "none";
     updateKeyStatusLabel(prov);
+    syncSettingsContextUi(prov, cfgModel.value);
   });
 
   function updateKeyStatusLabel(prov) {
@@ -1332,6 +1437,12 @@ export function buildSidebarHtml(nonce: string): string {
   document.getElementById("btnCloseSettings").addEventListener("click", closeSettings);
   document.getElementById("btnCancelSettings").addEventListener("click", closeSettings);
   document.getElementById("btnSaveSettings").addEventListener("click", () => {
+    let chosenCtx = 0;
+    if (cfgContextPreset.value === "custom") {
+      chosenCtx = Number(cfgContextCustom.value) || 0;
+    } else if (cfgContextPreset.value !== "auto") {
+      chosenCtx = Number(cfgContextPreset.value) || 0;
+    }
     vscode.postMessage({
       type: "saveSettings",
       provider: cfgProvider.value,
@@ -1341,7 +1452,8 @@ export function buildSidebarHtml(nonce: string): string {
       mode: cfgMode.value,
       maxSteps: Number(cfgMaxSteps.value) || 25,
       enableGrounding: cfgGrounding.checked,
-      enableLoopGovernor: cfgGovernor.checked
+      enableLoopGovernor: cfgGovernor.checked,
+      contextLength: chosenCtx
     });
     closeSettings();
   });
@@ -1360,9 +1472,11 @@ export function buildSidebarHtml(nonce: string): string {
       currentProvider = msg.provider || currentProvider;
       if (msg.currentModel) currentModel = msg.currentModel;
       availableModels = Array.isArray(msg.models) ? msg.models : [];
+      modelContextMap = msg.modelContextMap || {};
       modelsError = msg.error || "";
       renderModelMenu();
       syncSettingsModelSelect();
+      syncSettingsContextUi(cfgProvider.value, cfgModel.value);
     } else if (msg.type === "openSettingsPanel") {
       openSettings();
     } else if (msg.type === "settingsData") {
@@ -1374,7 +1488,11 @@ export function buildSidebarHtml(nonce: string): string {
       cfgGrounding.checked = msg.enableGrounding !== false;
       cfgGovernor.checked = msg.enableLoopGovernor !== false;
       savedKeyMap = msg.savedKeys || {};
+      savedContextLimits = msg.savedContextLimits || {};
+      discoveredContextLimits = msg.discoveredContextLimits || {};
+      if (msg.contextLength) activeContextLength = Number(msg.contextLength);
       updateKeyStatusLabel(cfgProvider.value);
+      syncSettingsContextUi(cfgProvider.value, cfgModel.value, msg.userContextOverride || 0);
     } else if (msg.type === "resetFeed") {
       stopWorkingTimer();
       activeTurn = null;

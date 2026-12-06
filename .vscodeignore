@@ -1,5 +1,6 @@
 .vscode/**
 .vscode-test/**
+.frontier/**
 src/**
 tests/**
 dist-test/**

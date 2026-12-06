@@ -2,7 +2,15 @@
 
 import { AgentCircuitBreaker } from "./circuit.js";
 import { GroundAuditResult, GroundVerifier } from "./grounding.js";
-import { ChatMessage, ModelClient, ProviderConfig, ToolCallRequest, ToolDefinition } from "./providers.js";
+import {
+  ChatMessage,
+  inferModelContextLimit,
+  ModelClient,
+  ModelCompletion,
+  ProviderConfig,
+  ToolCallRequest,
+  ToolDefinition,
+} from "./providers.js";
 import { FreeWebSearch } from "./search.js";
 import { WorkspaceSandbox } from "./workspace.js";
 
@@ -122,6 +130,7 @@ export interface TurnCallbacks {
   onTimelineEvent?: (event: TimelineEvent) => void;
   requestApproval?: (toolName: string, args: Record<string, unknown>) => Promise<boolean>;
   editorContext?: string;
+  contextLength?: number;
 }
 
 function computeDiffStats(toolName: string, args: Record<string, unknown>): DiffStats | undefined {
@@ -177,6 +186,57 @@ export class FrontierAgentEngine {
     this.evidenceChunks.length = 0;
   }
 
+  estimateContextTokens(extraSystem = ""): number {
+    let chars = extraSystem.length;
+    for (const m of this.messages) {
+      chars += (m.content?.length ?? 0) + (m.toolName?.length ?? 0);
+      if (m.toolCalls?.length) {
+        chars += JSON.stringify(m.toolCalls).length;
+      }
+    }
+    return Math.ceil(chars / 4);
+  }
+
+  compactMessages(keepRecent = 4): number {
+    if (this.messages.length <= keepRecent + 1) return 0;
+    const headSystem = this.messages[0]?.role === "system" ? [this.messages[0]] : [];
+    const minIdx = headSystem.length;
+    let cand = Math.max(minIdx, this.messages.length - keepRecent);
+
+    // Avoid splitting assistant(toolCalls) -> tool sequence at boundary
+    while (
+      cand > minIdx &&
+      (this.messages[cand].role === "tool" ||
+        (this.messages[cand].role === "assistant" && this.messages[cand - 1]?.role === "user"))
+    ) {
+      cand -= 1;
+    }
+    if (cand <= minIdx || this.messages[cand].role !== "user") {
+      let fwd = Math.max(minIdx, this.messages.length - keepRecent);
+      while (fwd < this.messages.length && this.messages[fwd].role !== "user") {
+        fwd += 1;
+      }
+      if (fwd < this.messages.length) cand = fwd;
+    }
+
+    const middle = this.messages.slice(minIdx, cand);
+    const tail = this.messages.slice(cand);
+    if (middle.length === 0) return 0;
+
+    const userGoals = middle
+      .filter((m) => m.role === "user" && m.content)
+      .map((m) => m.content.slice(0, 180))
+      .slice(-3);
+    const toolsUsed = Array.from(new Set(middle.map((m) => m.toolName).filter(Boolean) as string[]));
+    const summaryParts = ["[Compacted Context Summary]"];
+    if (userGoals.length > 0) summaryParts.push(`Prior goals: ${userGoals.join(" | ")}`);
+    if (toolsUsed.length > 0) summaryParts.push(`Tools used: ${toolsUsed.join(", ")}`);
+
+    const summaryMsg: ChatMessage = { role: "assistant", content: summaryParts.join("\n") };
+    this.messages.splice(0, this.messages.length, ...headSystem, summaryMsg, ...tail);
+    return middle.length;
+  }
+
   async runTurn(
     userPrompt: string,
     providerCfg: ProviderConfig,
@@ -196,14 +256,19 @@ export class FrontierAgentEngine {
     if (callbacks.editorContext) {
       turnEvidence.push(callbacks.editorContext);
     }
+    const effectiveCtx =
+      callbacks.contextLength && callbacks.contextLength >= 1024
+        ? callbacks.contextLength
+        : inferModelContextLimit(providerCfg.provider, providerCfg.model);
     const traces: ToolTraceItem[] = [];
-    const breaker = new AgentCircuitBreaker({ maxSteps: this.maxSteps });
+    const breaker = new AgentCircuitBreaker({ maxSteps: this.maxSteps, contextLength: effectiveCtx });
 
     const activeTools =
       mode === "plan" ? AGENT_TOOLS.filter((t) => READ_ONLY_TOOLS.has(t.name)) : AGENT_TOOLS;
 
     let finalAnswer = "";
     let trippedReason: string | null = null;
+    let lastReportedPromptTokens = 0;
 
     for (let step = 0; step < this.maxSteps; step++) {
       if (signal?.aborted) {
@@ -211,15 +276,48 @@ export class FrontierAgentEngine {
         break;
       }
 
+      const estTokens = Math.max(this.estimateContextTokens(callbacks.editorContext ?? ""), lastReportedPromptTokens);
+      if (breaker.shouldCompact(estTokens)) {
+        const compacted = this.compactMessages(4) || this.compactMessages(2);
+        if (compacted > 0) {
+          lastReportedPromptTokens = 0;
+          callbacks.onStatus?.(
+            `Compacted ${compacted} older messages at 80% threshold (${breaker.compactionThresholdTokens.toLocaleString()} tokens)...`,
+          );
+        }
+      }
+
       callbacks.onStatus?.(`Reasoning (${providerCfg.model || providerCfg.provider}, step ${step + 1})...`);
-      const chatMessages = callbacks.editorContext
-        ? [
-            { role: "system" as const, content: `${BASE_SYSTEM_PROMPT}\n\n${callbacks.editorContext}` },
-            ...this.messages.slice(1),
-          ]
-        : this.messages;
+      const buildChatMessages = () =>
+        callbacks.editorContext
+          ? [
+              { role: "system" as const, content: `${BASE_SYSTEM_PROMPT}\n\n${callbacks.editorContext}` },
+              ...this.messages.slice(1),
+            ]
+          : this.messages;
       const stepStartMs = Date.now();
-      const completion = await this.client.chat(providerCfg, chatMessages, activeTools, signal);
+      let completion: ModelCompletion;
+      try {
+        completion = await this.client.chat(providerCfg, buildChatMessages(), activeTools, signal);
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+        const isOverflow =
+          errMsg.includes("context length") ||
+          errMsg.includes("maximum context") ||
+          errMsg.includes("context window") ||
+          errMsg.includes("too many tokens") ||
+          errMsg.includes("prompt is too long");
+        if (isOverflow && (this.compactMessages(4) || this.compactMessages(2)) > 0) {
+          lastReportedPromptTokens = 0;
+          callbacks.onStatus?.("Context limit exceeded — compacted conversation and retrying...");
+          completion = await this.client.chat(providerCfg, buildChatMessages(), activeTools, signal);
+        } else {
+          throw err;
+        }
+      }
+      if (completion.promptTokens && completion.promptTokens > 0) {
+        lastReportedPromptTokens = completion.promptTokens;
+      }
       const durationSec = Math.max(1, Math.round((Date.now() - stepStartMs) / 1000));
 
       if (completion.toolCalls.length === 0) {
