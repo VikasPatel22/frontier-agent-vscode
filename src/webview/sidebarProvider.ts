@@ -11,6 +11,7 @@ import {
   setMcpServerDisabled,
 } from "../core/mcp.js";
 import { DEFAULT_MODELS, inferModelContextLimit, ModelClient, ProviderName } from "../core/providers.js";
+import { CliConfigFallback, readCliConfigFallback } from "../core/sharedFrontier.js";
 import { buildSidebarHtml } from "./sidebarHtml.js";
 
 const GLOBAL_LIMITS_KEY = "frontierAgent.modelContextLimits";
@@ -188,11 +189,65 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     this.view?.webview.postMessage({ type: "resetFeed" });
   }
 
-  pushState(): void {
+  private resolveEffectiveSettings(): {
+    provider: ProviderName;
+    model: string;
+    apiBase: string;
+    mode: AutonomyMode;
+    maxSteps: number;
+    enableGrounding: boolean;
+    enableLoopGovernor: boolean;
+    cliFallback: CliConfigFallback;
+  } {
     const cfg = vscode.workspace.getConfiguration("frontierAgent");
-    const provider = cfg.get<ProviderName>("provider", "gemini");
-    const model = cfg.get<string>("model") || DEFAULT_MODELS[provider];
+    const cliFallback = readCliConfigFallback();
+
+    const inspectedProv = cfg.inspect<ProviderName>("provider");
+    const hasExplicitProv = inspectedProv?.globalValue !== undefined || inspectedProv?.workspaceValue !== undefined;
+    const provider = (hasExplicitProv
+      ? cfg.get<ProviderName>("provider", "gemini")
+      : ((cliFallback.provider as ProviderName | undefined) ?? cfg.get<ProviderName>("provider", "gemini"))) as ProviderName;
+
+    const inspectedModel = cfg.inspect<string>("model");
+    const hasExplicitModel = inspectedModel?.globalValue !== undefined || inspectedModel?.workspaceValue !== undefined;
+    const provLow = String(provider).toLowerCase();
+    const model =
+      (hasExplicitModel ? cfg.get<string>("model") : undefined) ||
+      cliFallback.providerModels[provLow] ||
+      (provider === cliFallback.provider ? cliFallback.model : undefined) ||
+      cfg.get<string>("model") ||
+      DEFAULT_MODELS[provider];
+
+    const explicitBase = cfg.get<string>("apiBase", "").trim();
+    const apiBase = explicitBase || cliFallback.apiBases[provLow] || "";
     const mode = cfg.get<AutonomyMode>("mode", "safe");
+    const inspectedSteps = cfg.inspect<number>("maxSteps");
+    const hasExplicitSteps = inspectedSteps?.globalValue !== undefined || inspectedSteps?.workspaceValue !== undefined;
+    const maxSteps = hasExplicitSteps
+      ? cfg.get<number>("maxSteps", 60)
+      : (cliFallback.maxSteps ?? cfg.get<number>("maxSteps", 60));
+
+    return {
+      provider,
+      model,
+      apiBase,
+      mode,
+      maxSteps,
+      enableGrounding: cfg.get<boolean>("enableGrounding", true),
+      enableLoopGovernor: cfg.get<boolean>("enableLoopGovernor", true),
+      cliFallback,
+    };
+  }
+
+  private async resolveApiKeyWithFallback(provider: ProviderName, cliFallback?: CliConfigFallback): Promise<string> {
+    const stored = await this.context.secrets.get(`frontierAgent.apiKey.${provider}`);
+    if (stored && stored.trim().length > 0) return stored.trim();
+    const fb = cliFallback ?? readCliConfigFallback();
+    return fb.apiKeys[String(provider).toLowerCase()] ?? "";
+  }
+
+  pushState(): void {
+    const { provider, model, mode } = this.resolveEffectiveSettings();
     this.view?.webview.postMessage({ type: "state", provider, model, mode });
     this.onStateChanged();
   }
@@ -201,32 +256,41 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     this.view?.webview.postMessage({ type: "turnComplete", answer: text });
   }
 
-  private resolveModelContextLength(provider: ProviderName, model: string): number {
+  private resolveModelContextLength(provider: ProviderName, model: string, cliFallback?: CliConfigFallback): number {
     const prov = String(provider).toLowerCase();
     const mod = String(model).trim();
     const userMap = this.context.globalState.get<Record<string, number>>(GLOBAL_LIMITS_KEY, {});
     const userVal = userMap[`${prov}:${mod}`] ?? userMap[mod];
     if (typeof userVal === "number" && userVal >= 1024) return userVal;
 
+    const fb = cliFallback ?? readCliConfigFallback();
+    const cliUserVal = fb.modelContextLimits[`${prov}:${mod}`] ?? fb.modelContextLimits[mod];
+    if (typeof cliUserVal === "number" && cliUserVal >= 1024) return cliUserVal;
+
     const discMap = this.context.globalState.get<Record<string, number>>(DISCOVERED_LIMITS_KEY, {});
-    const discVal = discMap[`${prov}:${mod}`] ?? discMap[mod];
+    const discVal = discMap[`${prov}:${mod}`] ?? discMap[mod] ?? fb.discoveredContextLimits[`${prov}:${mod}`] ?? fb.discoveredContextLimits[mod];
     if (typeof discVal === "number" && discVal >= 1024) return discVal;
 
     return inferModelContextLimit(prov, mod);
   }
 
   private async pushSettingsData(): Promise<void> {
-    const cfg = vscode.workspace.getConfiguration("frontierAgent");
-    const provider = cfg.get<ProviderName>("provider", "gemini");
-    const model = cfg.get<string>("model") || DEFAULT_MODELS[provider];
+    const eff = this.resolveEffectiveSettings();
+    const { provider, model, apiBase, mode, maxSteps, enableGrounding, enableLoopGovernor, cliFallback } = eff;
     const savedKeys: Record<string, boolean> = {};
     for (const p of ALL_PROVIDERS) {
-      const val = await this.context.secrets.get(`frontierAgent.apiKey.${p}`);
+      const val = await this.resolveApiKeyWithFallback(p, cliFallback);
       savedKeys[p] = Boolean(val && val.trim().length > 0);
     }
 
-    const savedContextLimits = this.context.globalState.get<Record<string, number>>(GLOBAL_LIMITS_KEY, {});
-    const discoveredContextLimits = this.context.globalState.get<Record<string, number>>(DISCOVERED_LIMITS_KEY, {});
+    const savedContextLimits = {
+      ...cliFallback.modelContextLimits,
+      ...this.context.globalState.get<Record<string, number>>(GLOBAL_LIMITS_KEY, {}),
+    };
+    const discoveredContextLimits = {
+      ...cliFallback.discoveredContextLimits,
+      ...this.context.globalState.get<Record<string, number>>(DISCOVERED_LIMITS_KEY, {}),
+    };
     const prov = String(provider).toLowerCase();
     const userOverride = savedContextLimits[`${prov}:${model}`] ?? savedContextLimits[model] ?? 0;
 
@@ -234,13 +298,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       type: "settingsData",
       provider,
       model,
-      apiBase: cfg.get<string>("apiBase", ""),
-      mode: cfg.get<AutonomyMode>("mode", "safe"),
-      maxSteps: cfg.get<number>("maxSteps", 60),
-      enableGrounding: cfg.get<boolean>("enableGrounding", true),
-      enableLoopGovernor: cfg.get<boolean>("enableLoopGovernor", true),
+      apiBase,
+      mode,
+      maxSteps,
+      enableGrounding,
+      enableLoopGovernor,
       savedKeys,
-      contextLength: this.resolveModelContextLength(provider, model),
+      contextLength: this.resolveModelContextLength(provider, model, cliFallback),
       userContextOverride: userOverride,
       savedContextLimits,
       discoveredContextLimits,
@@ -300,12 +364,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   }
 
   private async pushModelsList(override?: Record<string, unknown>): Promise<void> {
-    const cfg = vscode.workspace.getConfiguration("frontierAgent");
-    const provider = String(override?.provider ?? cfg.get<ProviderName>("provider", "gemini")) as ProviderName;
-    const currentModel = cfg.get<string>("model") || DEFAULT_MODELS[provider];
-    const apiBase = String(override?.apiBase ?? cfg.get<string>("apiBase", "")).trim();
+    const eff = this.resolveEffectiveSettings();
+    const provider = String(override?.provider ?? eff.provider) as ProviderName;
+    const currentModel = eff.model;
+    const apiBase = String(override?.apiBase ?? eff.apiBase).trim();
     const overrideKey = String(override?.apiKey ?? "").trim();
-    const storedKey = await this.context.secrets.get(`frontierAgent.apiKey.${provider}`);
+    const storedKey = await this.resolveApiKeyWithFallback(provider, eff.cliFallback);
     const apiKey = overrideKey || storedKey || "";
 
     const ac = new AbortController();
@@ -465,24 +529,21 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     if (!prompt.trim()) return;
     this.abortController = new AbortController();
 
-    const cfg = vscode.workspace.getConfiguration("frontierAgent");
-    const provider = cfg.get<ProviderName>("provider", "gemini");
-    const model = cfg.get<string>("model") || DEFAULT_MODELS[provider];
-    const apiBase = cfg.get<string>("apiBase", "");
-    const mode = cfg.get<AutonomyMode>("mode", "safe");
+    const eff = this.resolveEffectiveSettings();
+    const { provider, model, apiBase, mode, maxSteps, enableGrounding, enableLoopGovernor, cliFallback } = eff;
 
-    this.engine.maxSteps = cfg.get<number>("maxSteps", 60);
-    this.engine.enableGrounding = cfg.get<boolean>("enableGrounding", true);
-    this.engine.enableLoopGovernor = cfg.get<boolean>("enableLoopGovernor", true);
+    this.engine.maxSteps = maxSteps;
+    this.engine.enableGrounding = enableGrounding;
+    this.engine.enableLoopGovernor = enableLoopGovernor;
 
-    const apiKey = await this.context.secrets.get(`frontierAgent.apiKey.${provider}`);
+    const apiKey = await this.resolveApiKeyWithFallback(provider, cliFallback);
     const editorContext = this.buildEditorContext();
-    const contextLength = this.resolveModelContextLength(provider, model);
+    const contextLength = this.resolveModelContextLength(provider, model, cliFallback);
 
     try {
       const result = await this.engine.runTurn(
         prompt,
-        { provider, model, apiKey: apiKey ?? "", apiBase: apiBase || undefined },
+        { provider, model, apiKey, apiBase: apiBase || undefined },
         mode,
         {
           editorContext,

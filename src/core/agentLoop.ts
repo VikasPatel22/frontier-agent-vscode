@@ -14,11 +14,12 @@ import {
   ToolDefinition,
 } from "./providers.js";
 import { FreeWebSearch } from "./search.js";
+import { getFrontierHomeDir, loadSharedInstructions, SharedSkillRegistry } from "./sharedFrontier.js";
 import { WorkspaceSandbox } from "./workspace.js";
 
 export type AutonomyMode = "safe" | "auto" | "plan" | "yolo";
 
-export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "web_search", "web_scrape", "browser_open", "browser_snapshot", "browser_screenshot"]);
+export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "web_search", "web_scrape", "list_skills", "use_skill", "browser_open", "browser_snapshot", "browser_screenshot"]);
 export const MUTATING_TOOLS = new Set(["write_file", "edit_file", "run_command", "browser_act", "browser_eval"]);
 
 export const AGENT_TOOLS: ToolDefinition[] = [
@@ -97,6 +98,26 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       type: "object",
       properties: { url: { type: "string" } },
       required: ["url"],
+    },
+  },
+  {
+    name: "list_skills",
+    description: "Discover available SKILL.md modules in ~/.frontier/skills and workspace.",
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string", default: "" } },
+    },
+  },
+  {
+    name: "use_skill",
+    description: "Load full SKILL.md instructions or a bundled resource file for a specific skill before applying it.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        resource: { type: "string", default: "" },
+      },
+      required: ["name"],
     },
   },
   {
@@ -208,6 +229,7 @@ export interface FrontierEngineOptions {
   workspace: WorkspaceSandbox;
   modelClient?: ModelClient;
   mcpManager?: McpClientManager;
+  frontierHomeDir?: string;
   maxSteps?: number;
   groundingThreshold?: number;
   enableGrounding?: boolean;
@@ -222,6 +244,8 @@ export class FrontierAgentEngine {
   readonly client: ModelClient;
   readonly verifier: GroundVerifier;
   readonly browser = new BrowserController();
+  readonly skills: SharedSkillRegistry;
+  readonly frontierHomeDir: string;
   mcpManager?: McpClientManager;
   maxSteps: number;
   enableGrounding: boolean;
@@ -233,6 +257,8 @@ export class FrontierAgentEngine {
     this.workspace = opts.workspace;
     this.client = opts.modelClient ?? new ModelClient();
     this.mcpManager = opts.mcpManager;
+    this.frontierHomeDir = opts.frontierHomeDir ?? getFrontierHomeDir();
+    this.skills = new SharedSkillRegistry(this.workspace.rootDir, this.frontierHomeDir);
     this.maxSteps = opts.maxSteps ?? 60;
     this.enableGrounding = opts.enableGrounding ?? true;
     this.enableLoopGovernor = opts.enableLoopGovernor ?? true;
@@ -348,11 +374,18 @@ export class FrontierAgentEngine {
         }
       }
 
+      this.skills.setWorkspaceRoot(this.workspace.rootDir);
+      const sharedMd = loadSharedInstructions(this.workspace.rootDir, this.frontierHomeDir);
+      const skillsSection = this.skills.buildSystemPromptSection();
+      const dynamicSystem = [BASE_SYSTEM_PROMPT, sharedMd, skillsSection, callbacks.editorContext]
+        .filter((s) => Boolean(s && s.trim()))
+        .join("\n\n");
+
       callbacks.onStatus?.(`Reasoning (${providerCfg.model || providerCfg.provider}, step ${step + 1})...`);
       const buildChatMessages = () =>
-        callbacks.editorContext
+        dynamicSystem !== BASE_SYSTEM_PROMPT
           ? [
-              { role: "system" as const, content: `${BASE_SYSTEM_PROMPT}\n\n${callbacks.editorContext}` },
+              { role: "system" as const, content: dynamicSystem },
               ...this.messages.slice(1),
             ]
           : this.messages;
@@ -578,6 +611,13 @@ export class FrontierAgentEngine {
         }
         case "web_scrape":
           return { success: true, output: await FreeWebSearch.scrape(String(tc.args.url ?? "")) };
+        case "list_skills":
+          return { success: true, output: this.skills.listSkills(String(tc.args.query ?? "")) };
+        case "use_skill":
+          return {
+            success: true,
+            output: this.skills.useSkill(String(tc.args.name ?? ""), String(tc.args.resource ?? "")),
+          };
         case "browser_open":
           return {
             success: true,

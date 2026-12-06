@@ -9,6 +9,7 @@ import vm from "node:vm";
 
 import { FrontierAgentEngine } from "../src/core/agentLoop.js";
 import { findSystemBrowser, isLocalUrl } from "../src/core/browser.js";
+import { readCliConfigFallback } from "../src/core/sharedFrontier.js";
 import { AgentCircuitBreaker } from "../src/core/circuit.js";
 import { GroundVerifier } from "../src/core/grounding.js";
 import {
@@ -638,5 +639,70 @@ test("Stage 3: BrowserController CDP bridge, [e1] refs, screenshot forwarding & 
       engine.browser.close();
       cdpServer.close();
     }
+  });
+});
+
+test("Shared ~/.frontier/: loads FRONTIER.md, SKILL.md modules (list_skills/use_skill), and config.json fallback", async () => {
+  await withTempWorkspace(async (dir) => {
+    const fakeHome = path.join(dir, "_frontier_home");
+    fs.mkdirSync(path.join(fakeHome, "skills", "custom-audit"), { recursive: true });
+    fs.writeFileSync(path.join(fakeHome, "FRONTIER.md"), "- Always prefer surgical diffs.\n", "utf8");
+    fs.writeFileSync(path.join(dir, "FRONTIER.md"), "- Keep repo tests green.\n", "utf8");
+    fs.writeFileSync(
+      path.join(fakeHome, "skills", "custom-audit", "SKILL.md"),
+      "---\nname: custom-audit\ndescription: Audits security headers cleanly\n---\n\nAlways verify CSP headers.\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(fakeHome, "skills", "custom-audit", "notes.txt"),
+      "CSP rule: default-src 'none'",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(fakeHome, "config.json"),
+      JSON.stringify({
+        provider: "custom",
+        model: "glm-5.3-flash",
+        max_steps: 75,
+        api_keys: { custom: "sk-shared-key" },
+        api_bases: { custom: "http://127.0.0.1:9000/v1" },
+        provider_models: { custom: "glm-5.3-flash" },
+        model_context_limits: { "custom:glm-5.3-flash": 1000000 },
+      }),
+      "utf8",
+    );
+
+    const fb = readCliConfigFallback(fakeHome);
+    assert.equal(fb.provider, "custom");
+    assert.equal(fb.model, "glm-5.3-flash");
+    assert.equal(fb.maxSteps, 75);
+    assert.equal(fb.apiKeys.custom, "sk-shared-key");
+    assert.equal(fb.apiBases.custom, "http://127.0.0.1:9000/v1");
+    assert.equal(fb.modelContextLimits["custom:glm-5.3-flash"], 1000000);
+
+    let seenSystem = "";
+    let step = 0;
+    class SharedCheckClient extends ModelClient {
+      async chat(_cfg: ProviderConfig, msgs: ChatMessage[]): Promise<ModelCompletion> {
+        step += 1;
+        seenSystem = msgs[0]?.content ?? "";
+        if (step === 1) {
+          return { text: "", toolCalls: [{ id: "s1", name: "list_skills", args: { query: "audit" } }] };
+        }
+        if (step === 2) {
+          return { text: "", toolCalls: [{ id: "s2", name: "use_skill", args: { name: "custom-audit", resource: "notes.txt" } }] };
+        }
+        return { text: "Verified surgical diffs and CSP rule: default-src 'none'.", toolCalls: [] };
+      }
+    }
+
+    const sb = new WorkspaceSandbox(dir);
+    const engine = new FrontierAgentEngine({ workspace: sb, modelClient: new SharedCheckClient(), frontierHomeDir: fakeHome });
+    const res = await engine.runTurn("Check rules and audit skill", { provider: "custom", model: "glm-5.3-flash" }, "auto");
+    assert.ok(seenSystem.includes("Always prefer surgical diffs."));
+    assert.ok(seenSystem.includes("Keep repo tests green."));
+    assert.ok(seenSystem.includes("custom-audit"));
+    assert.ok(res.traces[0].outputPreview.includes("custom-audit"));
+    assert.ok(res.traces[1].outputPreview.includes("default-src 'none'"));
   });
 });
