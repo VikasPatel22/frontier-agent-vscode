@@ -1,7 +1,9 @@
 /** Core ReAct Agent Execution Loop uniting LoopCircuit, GroundAnchor, SearchHarnes, and FrontierHarness. */
 
+import { BrowserController } from "./browser.js";
 import { AgentCircuitBreaker } from "./circuit.js";
 import { GroundAuditResult, GroundVerifier } from "./grounding.js";
+import { McpClientManager, McpImageAttachment } from "./mcp.js";
 import {
   ChatMessage,
   inferModelContextLimit,
@@ -16,8 +18,8 @@ import { WorkspaceSandbox } from "./workspace.js";
 
 export type AutonomyMode = "safe" | "auto" | "plan" | "yolo";
 
-export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "web_search", "web_scrape"]);
-export const MUTATING_TOOLS = new Set(["write_file", "edit_file", "run_command"]);
+export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "web_search", "web_scrape", "browser_open", "browser_snapshot", "browser_screenshot"]);
+export const MUTATING_TOOLS = new Set(["write_file", "edit_file", "run_command", "browser_act", "browser_eval"]);
 
 export const AGENT_TOOLS: ToolDefinition[] = [
   {
@@ -97,6 +99,57 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       required: ["url"],
     },
   },
+  {
+    name: "browser_open",
+    description: "Open a URL in a persistent Chromium browser via CDP (--remote-debugging-port=9222 or auto-detected Chrome/Edge). Localhost runs autonomously in AUTO; external URLs require approval.",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string" },
+        headed: { type: "boolean", default: false },
+        cdp_url: { type: "string", default: "" },
+      },
+      required: ["url"],
+    },
+  },
+  {
+    name: "browser_snapshot",
+    description: "Return compact accessibility-style interactive element tree ([e1], [e2] refs) + console errors.",
+    parameters: {
+      type: "object",
+      properties: { max_elements: { type: "integer", default: 80 } },
+    },
+  },
+  {
+    name: "browser_act",
+    description: "Perform click, type, fill, scroll, or press_key using a ref from browser_snapshot.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["click", "type", "fill", "scroll", "press_key"] },
+        ref: { type: "string", default: "" },
+        value: { type: "string", default: "" },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "browser_screenshot",
+    description: "Capture a PNG screenshot and attach it directly into the multimodal model vision context.",
+    parameters: {
+      type: "object",
+      properties: { full_page: { type: "boolean", default: false } },
+    },
+  },
+  {
+    name: "browser_eval",
+    description: "Evaluate JavaScript expression on the active browser page.",
+    parameters: {
+      type: "object",
+      properties: { js: { type: "string" } },
+      required: ["js"],
+    },
+  },
 ];
 
 export interface DiffStats {
@@ -129,6 +182,7 @@ export interface TurnCallbacks {
   onToolTrace?: (trace: ToolTraceItem) => void;
   onTimelineEvent?: (event: TimelineEvent) => void;
   requestApproval?: (toolName: string, args: Record<string, unknown>) => Promise<boolean>;
+  onPostEditDiagnostics?: (filePath: string) => Promise<string | undefined>;
   editorContext?: string;
   contextLength?: number;
 }
@@ -153,6 +207,7 @@ function computeDiffStats(toolName: string, args: Record<string, unknown>): Diff
 export interface FrontierEngineOptions {
   workspace: WorkspaceSandbox;
   modelClient?: ModelClient;
+  mcpManager?: McpClientManager;
   maxSteps?: number;
   groundingThreshold?: number;
   enableGrounding?: boolean;
@@ -166,6 +221,8 @@ export class FrontierAgentEngine {
   readonly workspace: WorkspaceSandbox;
   readonly client: ModelClient;
   readonly verifier: GroundVerifier;
+  readonly browser = new BrowserController();
+  mcpManager?: McpClientManager;
   maxSteps: number;
   enableGrounding: boolean;
   enableLoopGovernor: boolean;
@@ -175,6 +232,7 @@ export class FrontierAgentEngine {
   constructor(opts: FrontierEngineOptions) {
     this.workspace = opts.workspace;
     this.client = opts.modelClient ?? new ModelClient();
+    this.mcpManager = opts.mcpManager;
     this.maxSteps = opts.maxSteps ?? 60;
     this.enableGrounding = opts.enableGrounding ?? true;
     this.enableLoopGovernor = opts.enableLoopGovernor ?? true;
@@ -184,6 +242,7 @@ export class FrontierAgentEngine {
   resetSession(): void {
     this.messages.length = 0;
     this.evidenceChunks.length = 0;
+    this.browser.close();
   }
 
   estimateContextTokens(extraSystem = ""): number {
@@ -263,8 +322,10 @@ export class FrontierAgentEngine {
     const traces: ToolTraceItem[] = [];
     const breaker = new AgentCircuitBreaker({ maxSteps: this.maxSteps, contextLength: effectiveCtx });
 
-    const activeTools =
-      mode === "plan" ? AGENT_TOOLS.filter((t) => READ_ONLY_TOOLS.has(t.name)) : AGENT_TOOLS;
+    await this.mcpManager?.ensureConnected();
+    const mcpTools = this.mcpManager?.getToolDefinitions(mode) ?? [];
+    const builtinTools = mode === "plan" ? AGENT_TOOLS.filter((t) => READ_ONLY_TOOLS.has(t.name)) : AGENT_TOOLS;
+    const activeTools = [...builtinTools, ...mcpTools];
 
     let finalAnswer = "";
     let trippedReason: string | null = null;
@@ -344,6 +405,7 @@ export class FrontierAgentEngine {
 
       let interruptedByGovernor = false;
       let tcIndex = 0;
+      const pendingStepImages: McpImageAttachment[] = [];
       for (const tc of completion.toolCalls) {
         const callId = tc.id || `tc_${step}_${tcIndex++}`;
         const diffStats = computeDiffStats(tc.name, tc.args);
@@ -355,6 +417,24 @@ export class FrontierAgentEngine {
           diffStats,
         });
         const execOut = await this.executeToolCall(tc, mode, callbacks.requestApproval);
+        if (execOut.images && execOut.images.length > 0) {
+          pendingStepImages.push(...execOut.images);
+        }
+        if (
+          execOut.success &&
+          (tc.name === "edit_file" || tc.name === "write_file") &&
+          callbacks.onPostEditDiagnostics &&
+          tc.args?.path
+        ) {
+          try {
+            const lspReport = await callbacks.onPostEditDiagnostics(String(tc.args.path));
+            if (lspReport) {
+              execOut.output = `${execOut.output}\n\n${lspReport}`;
+            }
+          } catch {
+            // Diagnostics hook must never break tool execution
+          }
+        }
         const trace: ToolTraceItem = {
           toolName: tc.name,
           args: tc.args,
@@ -386,6 +466,14 @@ export class FrontierAgentEngine {
         this.messages.push({ role: "tool", toolCallId: tc.id, toolName: tc.name, content: execOut.output });
       }
 
+      if (pendingStepImages.length > 0) {
+        this.messages.push({
+          role: "user",
+          content: `[Attached ${pendingStepImages.length} image(s) from tool output]`,
+          images: pendingStepImages,
+        });
+      }
+
       if (interruptedByGovernor && step === this.maxSteps - 1) {
         finalAnswer = "Stopped by LoopGovernor circuit breaker to prevent infinite tool repetition.";
         break;
@@ -413,7 +501,22 @@ export class FrontierAgentEngine {
     tc: ToolCallRequest,
     mode: AutonomyMode,
     requestApproval?: (toolName: string, args: Record<string, unknown>) => Promise<boolean>,
-  ): Promise<{ success: boolean; output: string }> {
+  ): Promise<{ success: boolean; output: string; images?: McpImageAttachment[] }> {
+    if (this.mcpManager?.isMcpTool(tc.name)) {
+      const readOnly = this.mcpManager.isReadOnly(tc.name);
+      if (mode === "plan" && !readOnly) {
+        return { success: false, output: `Blocked in PLAN mode: '${tc.name}' may mutate external MCP state.` };
+      }
+      if (mode === "safe" && !readOnly && requestApproval) {
+        const approved = await requestApproval(tc.name, tc.args ?? {});
+        if (!approved) {
+          return { success: false, output: `Action '${tc.name}' rejected by user in SAFE mode.` };
+        }
+      }
+      const mcpRes = await this.mcpManager.callTool(tc.name, tc.args ?? {});
+      return { success: mcpRes.success, output: mcpRes.text, images: mcpRes.images };
+    }
+
     if (mode === "plan" && MUTATING_TOOLS.has(tc.name)) {
       return { success: false, output: `Blocked in PLAN mode: '${tc.name}' is mutating.` };
     }
@@ -475,6 +578,37 @@ export class FrontierAgentEngine {
         }
         case "web_scrape":
           return { success: true, output: await FreeWebSearch.scrape(String(tc.args.url ?? "")) };
+        case "browser_open":
+          return {
+            success: true,
+            output: await this.browser.openUrl(
+              String(tc.args.url ?? ""),
+              { headed: Boolean(tc.args.headed), cdpUrl: String(tc.args.cdp_url ?? "") },
+              mode,
+              requestApproval,
+            ),
+          };
+        case "browser_snapshot":
+          return { success: true, output: await this.browser.snapshot(Number(tc.args.max_elements ?? 80)) };
+        case "browser_act":
+          return {
+            success: true,
+            output: await this.browser.act(
+              String(tc.args.action ?? ""),
+              String(tc.args.ref ?? ""),
+              String(tc.args.value ?? ""),
+            ),
+          };
+        case "browser_screenshot": {
+          const snap = await this.browser.screenshot(Boolean(tc.args.full_page));
+          return {
+            success: true,
+            output: snap.text,
+            images: snap.dataBase64 ? [{ mimeType: snap.mimeType, data: snap.dataBase64 }] : [],
+          };
+        }
+        case "browser_eval":
+          return { success: true, output: await this.browser.eval(String(tc.args.js ?? "")) };
         default:
           return { success: false, output: `Unknown tool: ${tc.name}` };
       }

@@ -1,13 +1,23 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 
 import { FrontierAgentEngine } from "../src/core/agentLoop.js";
+import { findSystemBrowser, isLocalUrl } from "../src/core/browser.js";
 import { AgentCircuitBreaker } from "../src/core/circuit.js";
 import { GroundVerifier } from "../src/core/grounding.js";
+import {
+  loadMergedMcpConfigs,
+  McpClientManager,
+  removeMcpServerConfig,
+  saveMcpServerConfig,
+  setMcpServerDisabled,
+} from "../src/core/mcp.js";
 import { ChatMessage, inferModelContextLimit, ModelClient, ModelCompletion, ProviderConfig, ToolDefinition } from "../src/core/providers.js";
 import { htmlToMarkdown } from "../src/core/search.js";
 import { WorkspaceSandbox } from "../src/core/workspace.js";
@@ -15,7 +25,7 @@ import { buildSidebarHtml } from "../src/webview/sidebarHtml.js";
 
 function withTempWorkspace(fn: (dir: string) => Promise<void> | void): Promise<void> | void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "frontier-vscode-"));
-  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 60 });
   try {
     const out = fn(dir);
     if (out instanceof Promise) return out.finally(cleanup);
@@ -333,7 +343,7 @@ test("inferModelContextLimit, 80% compaction threshold, and automatic message co
 test("v0.2.0: inline SVG icons replace emojis cleanly and maxSteps defaults to 60", () => {
   assert.equal(new AgentCircuitBreaker().maxSteps, 60);
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "0.2.0");
+  assert.equal(pkg.version, "0.3.0");
   assert.equal(pkg.contributes.configuration.properties["frontierAgent.maxSteps"].default, 60);
 
   const html = buildSidebarHtml("test-nonce-020");
@@ -347,4 +357,286 @@ test("v0.2.0: inline SVG icons replace emojis cleanly and maxSteps defaults to 6
   }
   assert.ok(html.includes("<svg class=\"ui-ico\""), "Expected inline SVG icons in toolbar");
   assert.ok(html.includes("'<span class=\\'chip-icon\\'>' + meta.iconHtml") || html.includes("\"<span class='chip-icon'>\" + meta.iconHtml"), "Expected unescaped SVG chip icons");
+});
+
+test("Stage 1: onPostEditDiagnostics injects LSP errors into tool outputs for edits only", async () => {
+  await withTempWorkspace(async (dir) => {
+    const targetFile = path.join(dir, "broken.ts");
+    fs.writeFileSync(targetFile, "export const x: number = 1;\n", "utf8");
+
+    let step = 0;
+    let sawDiagInToolMsg = false;
+    class LspMockClient extends ModelClient {
+      async chat(_cfg: ProviderConfig, msgs: ChatMessage[]): Promise<ModelCompletion> {
+        step += 1;
+        for (const m of msgs) {
+          if (m.role === "tool" && m.content.includes("[LSP Diagnostics for broken.ts")) {
+            sawDiagInToolMsg = true;
+          }
+        }
+        if (step === 1) {
+          return { text: "", toolCalls: [{ id: "r1", name: "read_file", args: { path: "broken.ts" } }] };
+        }
+        if (step === 2) {
+          return {
+            text: "",
+            toolCalls: [{ id: "e1", name: "edit_file", args: { path: "broken.ts", target: "= 1", replacement: "= 'bad'" } }],
+          };
+        }
+        return { text: "Fixed broken.ts.", toolCalls: [] };
+      }
+    }
+
+    const diagCalls: string[] = [];
+    const sb = new WorkspaceSandbox(dir);
+    const engine = new FrontierAgentEngine({ workspace: sb, modelClient: new LspMockClient() });
+    const res = await engine.runTurn("Edit broken.ts", { provider: "custom", model: "default" }, "auto", {
+      onPostEditDiagnostics: async (filePath) => {
+        diagCalls.push(filePath);
+        return "[LSP Diagnostics for broken.ts (1 errors, 0 warnings)]\nL1:14 [Error] (2322): Type 'string' is not assignable to type 'number'.";
+      },
+    });
+
+    assert.equal(res.answer, "Fixed broken.ts.");
+    assert.deepEqual(diagCalls, ["broken.ts"]);
+    assert.equal(sawDiagInToolMsg, true);
+    assert.ok(res.traces[1].outputPreview.includes("L1:14 [Error] (2322)"));
+  });
+});
+
+test("Stage 2: MCP stdio + HTTP/SSE config, tools, PLAN guard & base64 image forwarding", async () => {
+  await withTempWorkspace(async (dir) => {
+    const fakeHome = path.join(dir, "_home");
+    const mcpScript = path.join(dir, "_mock_mcp.cjs");
+    const tinyPngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    fs.writeFileSync(
+      mcpScript,
+      `const rl = require('readline').createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} } } }) + '\\n');
+  } else if (m.method === 'tools/list') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { tools: [
+      { name: 'ro_check', description: 'Readonly tool', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+      { name: 'snap', description: 'Snap image', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: false } }
+    ] } }) + '\\n');
+  } else if (m.method === 'tools/call') {
+    const res = m.params.name === 'ro_check'
+      ? { content: [{ type: 'text', text: 'stdio-ro-ok' }] }
+      : { content: [{ type: 'text', text: 'Screenshot taken' }, { type: 'image', mimeType: 'image/png', data: '${tinyPngB64}' }] };
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: res }) + '\\n');
+  }
+});`,
+      "utf8",
+    );
+
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const m = JSON.parse(raw || "{}");
+        if (m.id === undefined) {
+          res.writeHead(202).end();
+          return;
+        }
+        let result: unknown = {};
+        if (m.method === "initialize") result = { protocolVersion: "2024-11-05", capabilities: {} };
+        else if (m.method === "tools/list") result = { tools: [{ name: "web_doc", description: "HTTP SSE doc", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } }] };
+        else if (m.method === "tools/call") result = { content: [{ type: "text", text: "sse-doc-ok" }] };
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end(`data: ${JSON.stringify({ jsonrpc: "2.0", id: m.id, result })}\n\n`);
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    const mcpMgr = new McpClientManager(dir, fakeHome);
+    try {
+      saveMcpServerConfig({ name: "local", command: process.execPath, args: [mcpScript], scope: "global" }, dir, fakeHome);
+      saveMcpServerConfig({ name: "remote", url: `http://127.0.0.1:${port}/mcp`, scope: "project" }, dir, fakeHome);
+      assert.equal(loadMergedMcpConfigs(dir, fakeHome).size, 2);
+
+      await mcpMgr.reload();
+      assert.equal(mcpMgr.getStatusSummary().filter((s) => s.connected).length, 2);
+      assert.equal(mcpMgr.getToolDefinitions("plan").some((t) => t.name.includes("snap")), false);
+      assert.equal(mcpMgr.getToolDefinitions("auto").some((t) => t.name.includes("snap")), true);
+
+      let step = 0;
+      const seenUserImgs: number[] = [];
+      class McpMockModel extends ModelClient {
+        async chat(_cfg: ProviderConfig, msgs: ChatMessage[]): Promise<ModelCompletion> {
+          step += 1;
+          seenUserImgs.push(msgs.reduce((acc, m) => acc + (m.images?.length ?? 0), 0));
+          if (step === 1) {
+            return {
+              text: "",
+              toolCalls: [
+                { id: "c1", name: "mcp__local__snap", args: {} },
+                { id: "c2", name: "mcp__remote__web_doc", args: {} },
+              ],
+            };
+          }
+          return { text: "Verified snap and sse-doc-ok cleanly.", toolCalls: [] };
+        }
+      }
+
+      const sb = new WorkspaceSandbox(dir);
+      const engine = new FrontierAgentEngine({ workspace: sb, modelClient: new McpMockModel(), mcpManager: mcpMgr });
+      const out = await engine.runTurn("Run MCP tools", { provider: "custom", model: "default" }, "auto");
+      assert.equal(out.answer, "Verified snap and sse-doc-ok cleanly.");
+      assert.deepEqual(seenUserImgs, [0, 1]);
+
+      assert.equal(setMcpServerDisabled("remote", true, dir, fakeHome), true);
+      assert.equal(removeMcpServerConfig("remote", dir, fakeHome), true);
+      assert.equal(loadMergedMcpConfigs(dir, fakeHome).size, 1);
+
+      const html = buildSidebarHtml("mcp-nonce-1");
+      assert.ok(html.includes('id="mcpServerList"'));
+      const m = html.match(/<script nonce="mcp-nonce-1">([\s\S]*?)<\/script>/);
+      assert.ok(m && m[1]);
+      assert.doesNotThrow(() => new vm.Script(m[1]));
+    } finally {
+      mcpMgr.close();
+      server.close();
+    }
+  });
+});
+
+test("Stage 3: BrowserController CDP bridge, [e1] refs, screenshot forwarding & localhost guardrails", async () => {
+  await withTempWorkspace(async (dir) => {
+    findSystemBrowser();
+    assert.equal(isLocalUrl("http://localhost:3000"), true);
+    assert.equal(isLocalUrl("http://127.0.0.1:9222"), true);
+    assert.equal(isLocalUrl("https://example.com"), false);
+
+    const tinyPngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const cdpMethods: string[] = [];
+
+    const cdpServer = http.createServer((req, res) => {
+      if (req.url?.startsWith("/json/list")) {
+        const addr = cdpServer.address() as { port: number };
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify([{ type: "page", webSocketDebuggerUrl: `ws://127.0.0.1:${addr.port}/devtools/page/1` }]));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+
+    cdpServer.on("upgrade", (req, socket) => {
+      const wsKey = String(req.headers["sec-websocket-key"] ?? "");
+      const accept = crypto
+        .createHash("sha1")
+        .update(wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+        .digest("base64");
+      socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\n" +
+          "Upgrade: websocket\r\n" +
+          "Connection: Upgrade\r\n" +
+          `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      );
+      let buf = Buffer.alloc(0);
+      const sendFrame = (txt: string) => {
+        const raw = Buffer.from(txt, "utf8");
+        const hdr =
+          raw.length < 126
+            ? Buffer.from([0x81, raw.length])
+            : Buffer.from([0x81, 126, (raw.length >> 8) & 0xff, raw.length & 0xff]);
+        socket.write(Buffer.concat([hdr, raw]));
+      };
+      socket.on("data", (chunk: Buffer) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length >= 2) {
+          const op = buf[0] & 0x0f;
+          const masked = Boolean(buf[1] & 0x80);
+          let len = buf[1] & 0x7f;
+          let off = 2;
+          if (len === 126) {
+            if (buf.length < 4) return;
+            len = buf.readUInt16BE(2);
+            off = 4;
+          }
+          const mlen = masked ? 4 : 0;
+          if (buf.length < off + mlen + len) return;
+          let payload = buf.slice(off + mlen, off + mlen + len);
+          if (masked) {
+            const key = buf.slice(off, off + 4);
+            payload = Buffer.from(payload.map((b, i) => b ^ key[i % 4]));
+          }
+          buf = buf.slice(off + mlen + len);
+          if (op === 8) return;
+          const m = JSON.parse(payload.toString("utf8")) as { id: number; method: string; params?: { expression?: string } };
+          cdpMethods.push(m.method);
+          let result: Record<string, unknown> = {};
+          if (m.method === "Runtime.evaluate") {
+            const expr = String(m.params?.expression ?? "");
+            if (expr.includes("el.click()")) result = { result: { value: { ok: true } } };
+            else if (expr.includes("document.querySelectorAll")) {
+              result = {
+                result: {
+                  value: { title: "Local App", url: "http://127.0.0.1/", count: 1, tree: '[e1] button "Submit"', textPreview: "Ready" },
+                },
+              };
+            } else if (expr.includes("document.title")) {
+              result = { result: { value: { title: "Local App", url: "http://127.0.0.1/" } } };
+            }
+          } else if (m.method === "Page.captureScreenshot") {
+            result = { data: tinyPngB64 };
+          }
+          sendFrame(JSON.stringify({ id: m.id, result }));
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => cdpServer.listen(0, "127.0.0.1", resolve));
+    const port = (cdpServer.address() as { port: number }).port;
+    const sb = new WorkspaceSandbox(dir);
+    let step = 0;
+    const imgCounts: number[] = [];
+
+    class BrowserMockClient extends ModelClient {
+      async chat(_cfg: ProviderConfig, msgs: ChatMessage[]): Promise<ModelCompletion> {
+        step += 1;
+        imgCounts.push(msgs.reduce((n, m) => n + (m.images?.length ?? 0), 0));
+        if (step === 1) {
+          return {
+            text: "",
+            toolCalls: [
+              { id: "b1", name: "browser_open", args: { url: `http://127.0.0.1:${port}/`, cdp_url: `http://127.0.0.1:${port}` } },
+              { id: "b2", name: "browser_snapshot", args: {} },
+            ],
+          };
+        }
+        if (step === 2) {
+          return {
+            text: "",
+            toolCalls: [
+              { id: "b3", name: "browser_act", args: { action: "click", ref: "e1" } },
+              { id: "b4", name: "browser_screenshot", args: {} },
+            ],
+          };
+        }
+        return { text: "Browser opened, clicked [e1], and captured screenshot cleanly.", toolCalls: [] };
+      }
+    }
+
+    const engine = new FrontierAgentEngine({ workspace: sb, modelClient: new BrowserMockClient() });
+    try {
+      // Non-localhost URL blocked under AUTO guardrail
+      await assert.rejects(
+        () => engine.browser.openUrl("https://example.com", { cdpUrl: `http://127.0.0.1:${port}` }, "auto"),
+        /localhost guardrail/,
+      );
+
+      const res = await engine.runTurn("Test browser", { provider: "custom", model: "default" }, "auto");
+      assert.equal(res.answer, "Browser opened, clicked [e1], and captured screenshot cleanly.");
+      assert.deepEqual(imgCounts, [0, 0, 1]);
+      assert.ok(cdpMethods.includes("Page.navigate"));
+      assert.ok(cdpMethods.includes("Page.captureScreenshot"));
+    } finally {
+      engine.browser.close();
+      cdpServer.close();
+    }
+  });
 });

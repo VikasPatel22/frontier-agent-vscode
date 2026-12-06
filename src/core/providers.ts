@@ -37,12 +37,18 @@ export interface ToolCallRequest {
   args: Record<string, unknown>;
 }
 
+export interface ChatImage {
+  mimeType: string;
+  data: string;
+}
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
   toolCalls?: ToolCallRequest[];
   toolCallId?: string;
   toolName?: string;
+  images?: ChatImage[];
 }
 
 export interface ModelCompletion {
@@ -254,6 +260,18 @@ export class ModelClient {
       if (m.role === "tool") {
         return { role: "tool", tool_call_id: m.toolCallId ?? "tool_0", content: m.content };
       }
+      if (m.images && m.images.length > 0 && m.role === "user") {
+        return {
+          role: "user",
+          content: [
+            { type: "text", text: m.content || "See attached image." },
+            ...m.images.map((img) => ({
+              type: "image_url",
+              image_url: { url: `data:${img.mimeType};base64,${img.data}` },
+            })),
+          ],
+        };
+      }
       return { role: m.role, content: m.content };
     });
 
@@ -325,7 +343,11 @@ export class ModelClient {
             parts: [{ functionResponse: { name: m.toolName ?? "tool", response: { result: m.content } } }],
           };
         }
-        return { role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] };
+        const parts: unknown[] = [{ text: m.content }];
+        for (const img of m.images ?? []) {
+          parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
+        }
+        return { role: m.role === "assistant" ? "model" : "user", parts };
       });
 
     const endpoint = `${baseUrl.replace(/\/+$/, "")}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -393,6 +415,18 @@ export class ModelClient {
             content: [{ type: "tool_result", tool_use_id: m.toolCallId ?? "tool_0", content: m.content }],
           };
         }
+        if (m.images && m.images.length > 0 && m.role === "user") {
+          return {
+            role: "user",
+            content: [
+              { type: "text", text: m.content || "See attached image." },
+              ...m.images.map((img) => ({
+                type: "image",
+                source: { type: "base64", media_type: img.mimeType, data: img.data },
+              })),
+            ],
+          };
+        }
         return { role: m.role, content: m.content };
       });
 
@@ -445,7 +479,11 @@ export class ModelClient {
       body: JSON.stringify({
         model,
         stream: false,
-        messages: messages.map((m) => ({ role: m.role === "tool" ? "tool" : m.role, content: m.content })),
+        messages: messages.map((m) => ({
+          role: m.role === "tool" ? "tool" : m.role,
+          content: m.content,
+          ...(m.images && m.images.length > 0 ? { images: m.images.map((i) => i.data) } : {}),
+        })),
         tools: tools.map((t) => ({ type: "function", function: t })),
       }),
       signal,

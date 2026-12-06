@@ -1,7 +1,15 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import { AutonomyMode, FrontierAgentEngine } from "../core/agentLoop.js";
+import {
+  getGlobalMcpPath,
+  McpClientManager,
+  removeMcpServerConfig,
+  saveMcpServerConfig,
+  setMcpServerDisabled,
+} from "../core/mcp.js";
 import { DEFAULT_MODELS, inferModelContextLimit, ModelClient, ProviderName } from "../core/providers.js";
 import { buildSidebarHtml } from "./sidebarHtml.js";
 
@@ -27,12 +35,16 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   private abortController?: AbortController;
   private pendingApprovals = new Map<string, (approved: boolean) => void>();
   private readonly modelClient = new ModelClient();
+  private readonly mcp: McpClientManager;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly engine: FrontierAgentEngine,
     private readonly onStateChanged: () => void,
-  ) {}
+  ) {
+    this.mcp = new McpClientManager(this.engine.workspace.rootDir);
+    this.engine.mcpManager = this.mcp;
+  }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
@@ -92,6 +104,56 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         case "quickWebSearch":
           await vscode.commands.executeCommand("frontierAgent.webSearch");
           break;
+        case "reloadMcpServers":
+          await this.mcp.reload();
+          await this.pushSettingsData();
+          break;
+        case "addMcpServer": {
+          const name = String(msg.name ?? "").trim();
+          const target = String(msg.target ?? "").trim();
+          if (name && target) {
+            const wsRoot = this.engine.workspace.rootDir;
+            if (/^https?:\/\//i.test(target)) {
+              saveMcpServerConfig({ name, url: target }, wsRoot);
+            } else {
+              const parts = target.split(/\s+/).filter(Boolean);
+              const cmd = parts[0] ?? "";
+              const args = parts.slice(1);
+              saveMcpServerConfig({ name, command: cmd, args }, wsRoot);
+            }
+            await this.mcp.reload();
+            await this.pushSettingsData();
+          }
+          break;
+        }
+        case "toggleMcpServer": {
+          const name = String(msg.name ?? "").trim();
+          if (name) {
+            setMcpServerDisabled(name, Boolean(msg.disabled), this.engine.workspace.rootDir);
+            await this.mcp.reload();
+            await this.pushSettingsData();
+          }
+          break;
+        }
+        case "removeMcpServer": {
+          const name = String(msg.name ?? "").trim();
+          if (name) {
+            removeMcpServerConfig(name, this.engine.workspace.rootDir);
+            await this.mcp.reload();
+            await this.pushSettingsData();
+          }
+          break;
+        }
+        case "openMcpConfig": {
+          const cfgPath = getGlobalMcpPath();
+          if (!fs.existsSync(cfgPath)) {
+            fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+            fs.writeFileSync(cfgPath, JSON.stringify({ mcpServers: {} }, null, 2) + "\n", "utf8");
+          }
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(cfgPath));
+          await vscode.window.showTextDocument(doc);
+          break;
+        }
         case "approvalResponse": {
           const resolve = this.pendingApprovals.get(String(msg.id));
           if (resolve) {
@@ -106,6 +168,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     webviewView.onDidDispose(() => {
       this.view = undefined;
       this.ready = false;
+      this.engine.browser.close();
+      this.mcp.close();
     });
   }
 
@@ -180,6 +244,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       userContextOverride: userOverride,
       savedContextLimits,
       discoveredContextLimits,
+      mcpServers: this.mcp.getStatusSummary(),
+      mcpConfigPath: getGlobalMcpPath(),
     });
   }
 
@@ -323,6 +389,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     } else if (activeEditor && activeEditor.document.uri.scheme === "file") {
       this.engine.workspace.setRootDir(path.dirname(activeEditor.document.uri.fsPath));
     }
+    this.mcp.setWorkspaceRoot(this.engine.workspace.rootDir);
     this.engine.workspace.setAllowedExternalFiles(openFilePaths);
 
     const lines: string[] = [
@@ -352,6 +419,16 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       lines.push(
         `Active File Content (lines ${startLine + 1}-${endLine + 1} of ${doc.lineCount}):\n\`\`\`${doc.languageId}\n${snippet}\n\`\`\``,
       );
+      const activeDiags = vscode.languages
+        .getDiagnostics(doc.uri)
+        .filter((d) => d.severity <= vscode.DiagnosticSeverity.Warning);
+      if (activeDiags.length > 0) {
+        const diagLines = activeDiags.slice(0, 20).map((d) => {
+          const sev = d.severity === vscode.DiagnosticSeverity.Error ? "Error" : "Warning";
+          return `L${d.range.start.line + 1}:${d.range.start.character + 1} [${sev}]: ${d.message}`;
+        });
+        lines.push(`[Active File LSP Diagnostics (${activeDiags.length})]\n${diagLines.join("\n")}`);
+      }
     } else {
       const activeTab = vscode.window.tabGroups.activeTabGroup?.activeTab;
       lines.push(`Active Open File: ${activeTab ? activeTab.label : "(none)"}`);
@@ -362,6 +439,26 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     }
 
     return lines.join("\n");
+  }
+
+  private async getPostEditDiagnostics(rawPath: string): Promise<string> {
+    const absPath = this.engine.workspace.resolveSafe(rawPath);
+    const uri = vscode.Uri.file(absPath);
+    await vscode.workspace.openTextDocument(uri);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const diags = vscode.languages
+      .getDiagnostics(uri)
+      .filter((d) => d.severity <= vscode.DiagnosticSeverity.Warning);
+    if (diags.length === 0) return "";
+    const errCount = diags.filter((d) => d.severity === vscode.DiagnosticSeverity.Error).length;
+    const warnCount = diags.length - errCount;
+    const rel = path.relative(this.engine.workspace.rootDir, absPath) || path.basename(absPath);
+    const formatted = diags.slice(0, 25).map((d) => {
+      const sev = d.severity === vscode.DiagnosticSeverity.Error ? "Error" : "Warning";
+      const code = d.code ? ` (${typeof d.code === "object" ? d.code.value : d.code})` : "";
+      return `L${d.range.start.line + 1}:${d.range.start.character + 1} [${sev}]${code}: ${d.message}`;
+    });
+    return `[LSP Diagnostics for ${rel} (${errCount} errors, ${warnCount} warnings)]\n${formatted.join("\n")}`;
   }
 
   private async handlePrompt(prompt: string): Promise<void> {
@@ -390,6 +487,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
         {
           editorContext,
           contextLength,
+          onPostEditDiagnostics: (filePath) => this.getPostEditDiagnostics(filePath),
           onStatus: (text) => this.view?.webview.postMessage({ type: "status", text }),
           onToolTrace: (trace) => this.view?.webview.postMessage({ type: "toolTrace", trace }),
           onTimelineEvent: (event) => this.view?.webview.postMessage({ type: "timeline", event }),

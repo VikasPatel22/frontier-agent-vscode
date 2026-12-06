@@ -836,6 +836,22 @@ export function buildSidebarHtml(nonce: string): string {
         <label for="cfgGovernor">LoopGovernor Anti-Thrash Breaker</label>
         <input id="cfgGovernor" type="checkbox" checked />
       </div>
+
+      <div class="field" style="margin-top:6px;padding-top:10px;border-top:1px solid var(--border);">
+        <label>
+          <span>MCP Servers (~/.frontier/mcp.json)</span>
+          <span style="display:inline-flex;gap:4px;">
+            <button type="button" class="mini-icon-btn" id="btnReloadMcp" title="Reload MCP servers">Reload</button>
+            <button type="button" class="mini-icon-btn" id="btnOpenMcpJson" title="Open mcp.json in editor">Edit JSON</button>
+          </span>
+        </label>
+        <div id="mcpServerList" style="display:flex;flex-direction:column;gap:5px;font-size:11px;"></div>
+        <div style="display:grid;grid-template-columns:1fr 1.6fr auto;gap:5px;margin-top:4px;">
+          <input id="mcpNewName" type="text" placeholder="name (e.g. docs)" />
+          <input id="mcpNewTarget" type="text" placeholder="npx ... or https://..." />
+          <button type="button" class="mini-icon-btn" id="btnAddMcp">Add</button>
+        </div>
+      </div>
     </div>
     <div class="settings-foot">
       <button class="btn-secondary" id="btnCancelSettings">Cancel</button>
@@ -874,6 +890,9 @@ export function buildSidebarHtml(nonce: string): string {
   const cfgMaxSteps = document.getElementById("cfgMaxSteps");
   const cfgGrounding = document.getElementById("cfgGrounding");
   const cfgGovernor = document.getElementById("cfgGovernor");
+  const mcpServerList = document.getElementById("mcpServerList");
+  const mcpNewName = document.getElementById("mcpNewName");
+  const mcpNewTarget = document.getElementById("mcpNewTarget");
   const keyStatus = document.getElementById("keyStatus");
 
   const DEFAULT_MODELS = {
@@ -1120,6 +1139,21 @@ export function buildSidebarHtml(nonce: string): string {
     }
     if (toolName === "web_scrape") {
       return { iconHtml: ICONS.globe, verb: running ? "Scraping URL" : "Scraped URL", target: String(a.url || ""), isCmd: false };
+    }
+    if (toolName === "browser_open") {
+      return { iconHtml: ICONS.globe, verb: running ? "Opening browser" : "Opened browser", target: String(a.url || ""), isCmd: false };
+    }
+    if (toolName === "browser_snapshot") {
+      return { iconHtml: ICONS.globe, verb: running ? "Snapshotting page" : "Snapshotted page", target: "accessibility tree", isCmd: false };
+    }
+    if (toolName === "browser_act") {
+      return { iconHtml: ICONS.globe, verb: running ? "Browser action" : "Ran browser action", target: String(a.ref || a.action || ""), isCmd: false };
+    }
+    if (toolName === "browser_screenshot") {
+      return { iconHtml: ICONS.globe, verb: running ? "Capturing screenshot" : "Captured screenshot", target: "viewport", isCmd: false };
+    }
+    if (toolName === "browser_eval") {
+      return { iconHtml: ICONS.terminal, verb: running ? "Evaluating page JS" : "Evaluated page JS", target: String(a.js || "").slice(0, 40), isCmd: true };
     }
     return { iconHtml: ICONS.gear, verb: toolName, target: shortTarget, isCmd: false };
   }
@@ -1484,6 +1518,73 @@ export function buildSidebarHtml(nonce: string): string {
     closeSettings();
   });
 
+  function renderMcpServers(servers) {
+    if (!mcpServerList) return;
+    mcpServerList.innerHTML = "";
+    if (!Array.isArray(servers) || servers.length === 0) {
+      const emp = document.createElement("div");
+      emp.style.opacity = "0.65";
+      emp.textContent = "No MCP servers configured yet.";
+      mcpServerList.appendChild(emp);
+      return;
+    }
+    servers.forEach((srv) => {
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.alignItems = "center";
+      row.style.justifyContent = "space-between";
+      row.style.gap = "6px";
+      row.style.padding = "5px 7px";
+      row.style.borderRadius = "6px";
+      row.style.border = "1px solid var(--border)";
+      row.style.background = "var(--vscode-input-background)";
+      const left = document.createElement("div");
+      left.style.minWidth = "0";
+      left.style.overflow = "hidden";
+      left.style.textOverflow = "ellipsis";
+      left.style.whiteSpace = "nowrap";
+      const stTxt = srv.disabled ? "disabled" : (srv.connected ? srv.toolCount + " tools" : "error");
+      left.innerHTML = "<strong>" + escapeHtml(srv.name) + "</strong> <span style='opacity:0.7'>(" + escapeHtml(srv.transport) + " / " + escapeHtml(stTxt) + ")</span>";
+      const right = document.createElement("div");
+      right.style.display = "inline-flex";
+      right.style.gap = "4px";
+      const tBtn = document.createElement("button");
+      tBtn.type = "button";
+      tBtn.className = "mini-icon-btn";
+      tBtn.textContent = srv.disabled ? "Enable" : "Disable";
+      tBtn.addEventListener("click", () => {
+        vscode.postMessage({ type: "toggleMcpServer", name: srv.name, disabled: !srv.disabled });
+      });
+      const rBtn = document.createElement("button");
+      rBtn.type = "button";
+      rBtn.className = "mini-icon-btn";
+      rBtn.textContent = "Remove";
+      rBtn.addEventListener("click", () => {
+        vscode.postMessage({ type: "removeMcpServer", name: srv.name });
+      });
+      right.appendChild(tBtn);
+      right.appendChild(rBtn);
+      row.appendChild(left);
+      row.appendChild(right);
+      mcpServerList.appendChild(row);
+    });
+  }
+
+  document.getElementById("btnReloadMcp")?.addEventListener("click", () => {
+    vscode.postMessage({ type: "reloadMcpServers" });
+  });
+  document.getElementById("btnOpenMcpJson")?.addEventListener("click", () => {
+    vscode.postMessage({ type: "openMcpConfig" });
+  });
+  document.getElementById("btnAddMcp")?.addEventListener("click", () => {
+    const name = (mcpNewName?.value || "").trim();
+    const target = (mcpNewTarget?.value || "").trim();
+    if (!name || !target) return;
+    vscode.postMessage({ type: "addMcpServer", name, target });
+    mcpNewName.value = "";
+    mcpNewTarget.value = "";
+  });
+
   window.addEventListener("message", (event) => {
     const msg = event.data;
     if (msg.type === "state") {
@@ -1519,6 +1620,7 @@ export function buildSidebarHtml(nonce: string): string {
       if (msg.contextLength) activeContextLength = Number(msg.contextLength);
       updateKeyStatusLabel(cfgProvider.value);
       syncSettingsContextUi(cfgProvider.value, cfgModel.value, msg.userContextOverride || 0);
+      renderMcpServers(msg.mcpServers || []);
     } else if (msg.type === "resetFeed") {
       stopWorkingTimer();
       activeTurn = null;
