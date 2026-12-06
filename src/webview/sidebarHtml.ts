@@ -355,26 +355,6 @@ export function buildSidebarHtml(nonce: string): string {
     font-size: 12px;
     color: var(--muted);
   }
-  .thinking-dots {
-    display: inline-flex;
-    align-items: center;
-    gap: 3.5px;
-    flex-shrink: 0;
-  }
-  .thinking-dots span {
-    width: 4.5px;
-    height: 4.5px;
-    border-radius: 50%;
-    background: var(--accent-bright);
-    opacity: 0.35;
-    animation: dotWave 1.3s ease-in-out infinite;
-  }
-  .thinking-dots span:nth-child(2) { animation-delay: 0.18s; }
-  .thinking-dots span:nth-child(3) { animation-delay: 0.36s; }
-  @keyframes dotWave {
-    0%, 80%, 100% { opacity: 0.3; transform: scale(0.75); }
-    40% { opacity: 1; transform: scale(1.18); }
-  }
   .pulse-orb {
     width: 7px;
     height: 7px;
@@ -384,6 +364,20 @@ export function buildSidebarHtml(nonce: string): string {
     flex-shrink: 0;
     box-shadow: 0 0 0 0 rgba(29, 155, 240, 0.55);
     animation: orbPulse 1.6s ease-out infinite;
+  }
+  .type-caret {
+    display: inline-block;
+    width: 2px;
+    height: 1em;
+    vertical-align: -0.15em;
+    margin-left: 2px;
+    background: var(--accent-bright);
+    border-radius: 1px;
+    animation: caretPulse 0.65s ease-in-out infinite;
+  }
+  @keyframes caretPulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.25; }
   }
   @keyframes orbPulse {
     0% { box-shadow: 0 0 0 0 rgba(29, 155, 240, 0.55); opacity: 0.9; }
@@ -1163,6 +1157,7 @@ export function buildSidebarHtml(nonce: string): string {
 
   let activeTurn = null;
   let workingTimer = null;
+  const activeTypewriters = new Set();
   let savedKeyMap = {};
   let availableModels = [];
   let modelContextMap = {};
@@ -1293,6 +1288,38 @@ export function buildSidebarHtml(nonce: string): string {
     feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
   });
 
+  function typewriteMarkdown(el, rawText, onComplete) {
+    const full = String(rawText ?? "");
+    if (!full) {
+      el.innerHTML = "";
+      if (onComplete) onComplete();
+      return;
+    }
+    const step = Math.max(2, Math.ceil(full.length / 45));
+    let idx = 0;
+    const renderSlice = () => {
+      const slice = full.slice(0, idx);
+      el.innerHTML = renderMarkdownLite(slice) + (idx < full.length ? "<span class='type-caret'></span>" : "");
+      scrollToBottomIfNear(false);
+    };
+    idx = Math.min(full.length, step);
+    renderSlice();
+    if (idx >= full.length) {
+      if (onComplete) onComplete();
+      return;
+    }
+    const timer = setInterval(() => {
+      idx = Math.min(full.length, idx + step);
+      renderSlice();
+      if (idx >= full.length) {
+        clearInterval(timer);
+        activeTypewriters.delete(timer);
+        if (onComplete) onComplete();
+      }
+    }, 12);
+    activeTypewriters.add(timer);
+  }
+
   function appendMessage(role, label, text, extraHtml, hostEl) {
     removeEmptyState();
     const div = document.createElement("div");
@@ -1306,7 +1333,17 @@ export function buildSidebarHtml(nonce: string): string {
     const body = document.createElement("div");
     if (role === "assistant" && label !== "Error") {
       body.className = "md-body";
-      body.innerHTML = renderMarkdownLite(text);
+      div.appendChild(body);
+      (hostEl || feed).appendChild(div);
+      typewriteMarkdown(body, text, () => {
+        if (extraHtml) {
+          const wrap = document.createElement("div");
+          wrap.innerHTML = extraHtml;
+          div.appendChild(wrap);
+        }
+        scrollToBottomIfNear(false);
+      });
+      return;
     } else if (role === "user") {
       const isLong = String(text).length > 220 || String(text).split(NL).length > 5;
       body.className = "user-body" + (isLong ? " collapsed" : "");
@@ -1363,7 +1400,7 @@ export function buildSidebarHtml(nonce: string): string {
     timeline.className = "timeline";
     const workingRow = document.createElement("div");
     workingRow.className = "working-row";
-    workingRow.innerHTML = ICONS.dots + "<span class='working-label shimmer-text'>Thinking · 0s</span>";
+    workingRow.innerHTML = ICONS.orb + "<span class='working-label shimmer-text'>Thinking · 0s</span>";
     const workingLabel = workingRow.querySelector(".working-label");
     root.appendChild(timeline);
     root.appendChild(workingRow);
@@ -1393,7 +1430,6 @@ export function buildSidebarHtml(nonce: string): string {
   }
 
   const ICONS = {
-    dots: "<span class='thinking-dots' aria-hidden='true'><span></span><span></span><span></span></span>",
     orb: "<span class='pulse-orb' aria-hidden='true'></span>",
     edit: svgIco("<path d='M12 20h9'/><path d='M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'/>"),
     file: svgIco("<path d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z'/><path d='M14 2v6h6'/><path d='M8 13h8'/><path d='M8 17h5'/>"),
@@ -1538,8 +1574,8 @@ export function buildSidebarHtml(nonce: string): string {
       if (ev.preview && ev.preview.length <= 420) {
         const narr = document.createElement("div");
         narr.className = "step-narration md-body";
-        narr.innerHTML = renderMarkdownLite(ev.preview);
         activeTurn.timeline.appendChild(narr);
+        typewriteMarkdown(narr, ev.preview);
       }
       const stem = document.createElement("div");
       stem.className = "timeline-stem";
@@ -1854,6 +1890,8 @@ export function buildSidebarHtml(nonce: string): string {
   });
 
   function resetChatFeed() {
+    activeTypewriters.forEach((t) => clearInterval(t));
+    activeTypewriters.clear();
     feed.innerHTML =
       '<div class="empty-state" id="emptyState">' +
         '<div class="empty-title">What are we building today?</div>' +

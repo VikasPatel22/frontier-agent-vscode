@@ -942,7 +942,8 @@ test("v0.4.4: Webview bounds large approval previews with sticky actions and inc
   assert.ok(html.includes('id="sessionTitlePill"'));
   assert.ok(html.includes("show-more-btn"));
   assert.equal(html.includes("pulseSpin"), false);
-  assert.ok(html.includes("thinking-dots"));
+  assert.equal(html.includes("thinking-dots"), false);
+  assert.ok(html.includes("typewriteMarkdown"));
   assert.ok(html.includes("pulse-orb"));
   assert.ok(html.includes("shimmerSweep"));
 });
