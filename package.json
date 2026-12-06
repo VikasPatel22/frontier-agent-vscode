@@ -1,5 +1,5 @@
 {
-  "name": "frontier-agent-vscode",
+  "name": "frontieragent",
   "displayName": "FrontierAgent",
   "description": "Sovereign, hallucination-verified, multi-model AI coding & web research agent for VS Code with anti-loop circuit breaker, surgical diffs, checkpoints & free web search.",
   "version": "0.3.0",
