@@ -38,12 +38,8 @@ Built on the complete Frontier Agent architecture — **all core engines are bun
 
 ## Install & Download Sources
 
-- **Zero-Setup Universal Installer** (installs FrontierAgent CLI + `FrontierAgent Cockpit` VS Code extension together):
-  - **PowerShell:** `irm https://builtbyvikas.pages.dev/install.ps1 | iex`
-  - **Windows CMD:** `curl -fsSL https://builtbyvikas.pages.dev/install.bat -o %TEMP%\install.bat && %TEMP%\install.bat`
-  - **macOS / Linux / Git Bash / WSL:** `curl -fsSL https://builtbyvikas.pages.dev/install.sh | bash`
+- **Visual Studio Marketplace**: Search **FrontierAgent Cockpit** (`VikasPatel22.frontieragent-cockpit`), or run `code --install-extension VikasPatel22.frontieragent-cockpit`.
 - **Prebuilt `.vsix` Release Asset**: Download `frontieragent-cockpit-0.3.0.vsix` from [GitHub Releases](https://github.com/VikasPatel22/frontier-agent-vscode/releases/latest) and run `code --install-extension frontieragent-cockpit-0.3.0.vsix --force`.
-- **Visual Studio Marketplace**: Search **FrontierAgent Cockpit** (`VikasPatel22.frontieragent-cockpit`).
 
 ## Local Development & Packaging
 
