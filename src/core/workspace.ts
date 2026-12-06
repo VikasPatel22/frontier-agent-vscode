@@ -1,6 +1,6 @@
 /** FrontierHarness-compatible workspace sandbox, surgical file editor, command runner, and checkpoint store. */
 
-import { spawnSync } from "node:child_process";
+import { ChildProcess, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -251,5 +251,63 @@ export class WorkspaceSandbox {
       exitCode: res.status ?? 1,
       output: bounded.slice(0, 24000) || (res.error?.message ?? ""),
     };
+  }
+
+  private readonly bgTasks = new Map<string, { proc: ChildProcess; status: string; command: string }>();
+
+  startBackground(command: string, cwd?: string): { taskId: string; pid: number | null; status: string } {
+    let effectiveCwd = this.rootDir;
+    if (cwd && cwd.trim()) {
+      effectiveCwd = path.isAbsolute(cwd) ? path.resolve(cwd) : path.resolve(this.rootDir, cwd);
+      if (!isWithinRoot(effectiveCwd, this.rootDir) || !fs.existsSync(effectiveCwd)) {
+        throw new Error(`Security violation: Invalid subdirectory '${cwd}' outside workspace root.`);
+      }
+    }
+    const taskId = `task_${crypto.randomUUID().slice(0, 8)}`;
+    const child = spawn(command, {
+      cwd: effectiveCwd,
+      shell: true,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    const entry = { proc: child, status: "running", command };
+    child.on("close", (code) => {
+      if (entry.status !== "killed") entry.status = code === 0 ? "completed" : "failed";
+    });
+    this.bgTasks.set(taskId, entry);
+    return { taskId, pid: child.pid ?? null, status: "running" };
+  }
+
+  getTaskStatus(taskId: string): { taskId: string; status: string } | null {
+    const entry = this.bgTasks.get(taskId);
+    return entry ? { taskId, status: entry.status } : null;
+  }
+
+  killTask(taskId: string): boolean {
+    const entry = this.bgTasks.get(taskId);
+    if (!entry) return false;
+    entry.status = "killed";
+    const pid = entry.proc.pid;
+    if (pid && pid > 0) {
+      if (process.platform === "win32") {
+        try {
+          spawnSync("taskkill", ["/F", "/T", "/PID", String(pid)], { stdio: "ignore", timeout: 3000 });
+        } catch {}
+      } else {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {}
+      }
+      try {
+        entry.proc.kill("SIGKILL");
+      } catch {}
+    }
+    return true;
+  }
+
+  killAllBackground(): void {
+    for (const id of this.bgTasks.keys()) {
+      this.killTask(id);
+    }
   }
 }

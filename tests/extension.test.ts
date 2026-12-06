@@ -344,7 +344,7 @@ test("inferModelContextLimit, 80% compaction threshold, and automatic message co
 test("v0.2.0: inline SVG icons replace emojis cleanly and maxSteps defaults to 60", () => {
   assert.equal(new AgentCircuitBreaker().maxSteps, 60);
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.version, "0.4.1");
+  assert.equal(pkg.version, "0.4.2");
   assert.equal(pkg.contributes.configuration.properties["frontierAgent.maxSteps"].default, 60);
 
   const html = buildSidebarHtml("test-nonce-020");
@@ -855,5 +855,20 @@ test("v0.4.1: ModelClient Gemini captures thoughtSignature, echoes it back, and 
     assert.equal(contents[2].parts.length, 2);
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+test("v0.4.2: WorkspaceSandbox startBackground, getTaskStatus, and killTask terminate child trees cleanly", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fa-bg-"));
+  try {
+    const sb = new WorkspaceSandbox(dir);
+    const bg = sb.startBackground(`node -e "setTimeout(() => {}, 20000)"`);
+    assert.equal(bg.status, "running");
+    assert.ok(bg.taskId.startsWith("task_"));
+    assert.equal(sb.getTaskStatus(bg.taskId)?.status, "running");
+    assert.equal(sb.killTask(bg.taskId), true);
+    assert.equal(sb.getTaskStatus(bg.taskId)?.status, "killed");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

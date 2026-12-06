@@ -19,8 +19,8 @@ import { WorkspaceSandbox } from "./workspace.js";
 
 export type AutonomyMode = "safe" | "auto" | "plan" | "yolo";
 
-export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "web_search", "web_scrape", "list_skills", "use_skill", "ask_user", "update_tasks", "browser_open", "browser_snapshot", "browser_screenshot"]);
-export const MUTATING_TOOLS = new Set(["write_file", "edit_file", "run_command", "browser_act", "browser_eval"]);
+export const READ_ONLY_TOOLS = new Set(["read_file", "list_dir", "web_search", "web_scrape", "list_skills", "use_skill", "ask_user", "update_tasks", "get_task_status", "browser_open", "browser_snapshot", "browser_screenshot"]);
+export const MUTATING_TOOLS = new Set(["write_file", "edit_file", "run_command", "start_background", "kill_task", "browser_act", "browser_eval"]);
 
 export const AGENT_TOOLS: ToolDefinition[] = [
   {
@@ -75,7 +75,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
   },
   {
     name: "run_command",
-    description: "Execute a shell command in the workspace root (or a validated relative subdirectory via cwd).",
+    description: "Execute a short-lived shell command in the workspace root (or a validated relative subdirectory via cwd). Use start_background for localhost servers.",
     parameters: {
       type: "object",
       properties: {
@@ -83,6 +83,36 @@ export const AGENT_TOOLS: ToolDefinition[] = [
         cwd: { type: "string", description: "Optional relative subdirectory within workspace root." },
       },
       required: ["command"],
+    },
+  },
+  {
+    name: "start_background",
+    description: "Start a background localhost server/process inside workspace cleanly (returns taskId for kill_task).",
+    parameters: {
+      type: "object",
+      properties: {
+        command: { type: "string" },
+        cwd: { type: "string", description: "Optional relative subdirectory within workspace root." },
+      },
+      required: ["command"],
+    },
+  },
+  {
+    name: "get_task_status",
+    description: "Get status of a background task started via start_background.",
+    parameters: {
+      type: "object",
+      properties: { task_id: { type: "string" } },
+      required: ["task_id"],
+    },
+  },
+  {
+    name: "kill_task",
+    description: "Terminate a background server started via start_background.",
+    parameters: {
+      type: "object",
+      properties: { task_id: { type: "string" } },
+      required: ["task_id"],
     },
   },
   {
@@ -684,6 +714,19 @@ export class FrontierAgentEngine {
           const cwd = tc.args.cwd ? String(tc.args.cwd) : undefined;
           const res = this.workspace.runCommand(String(tc.args.command ?? ""), 20000, cwd);
           return { success: res.success, output: res.output };
+        }
+        case "start_background": {
+          const cwd = tc.args.cwd ? String(tc.args.cwd) : undefined;
+          const res = this.workspace.startBackground(String(tc.args.command ?? ""), cwd);
+          return { success: true, output: JSON.stringify(res) };
+        }
+        case "get_task_status": {
+          const st = this.workspace.getTaskStatus(String(tc.args.task_id ?? ""));
+          return { success: Boolean(st), output: st ? JSON.stringify(st) : "Task not found." };
+        }
+        case "kill_task": {
+          const killed = this.workspace.killTask(String(tc.args.task_id ?? ""));
+          return { success: killed, output: JSON.stringify({ killed }) };
         }
         case "web_search": {
           const hits = await FreeWebSearch.search(
