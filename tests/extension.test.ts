@@ -709,8 +709,8 @@ test("Shared ~/.frontier/: loads FRONTIER.md, SKILL.md modules (list_skills/use_
 
 test("Stage 1 UX: unique Marketplace name, ask_user in all modes, and live update_tasks timeline", async () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
-  assert.equal(pkg.name, "frontieragent-ai");
-  assert.equal(pkg.displayName, "FrontierAgent AI");
+  assert.equal(pkg.name, "frontieragent-cockpit");
+  assert.equal(pkg.displayName, "FrontierAgent Cockpit");
 
   const html = buildSidebarHtml("stage1-nonce");
   assert.ok(html.includes('msg.type === "askUserRequest"'));

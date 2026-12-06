@@ -1,6 +1,6 @@
 {
-  "name": "frontieragent-ai",
-  "displayName": "FrontierAgent AI",
+  "name": "frontieragent-cockpit",
+  "displayName": "FrontierAgent Cockpit",
   "description": "Sovereign, hallucination-verified, multi-model AI coding & web research agent for VS Code with anti-loop circuit breaker, surgical diffs, checkpoints & free web search.",
   "version": "0.3.0",
   "publisher": "VikasPatel22",
